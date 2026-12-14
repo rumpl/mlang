@@ -1,0 +1,5 @@
+import "common.mlang"
+
+extern type Ref<T>
+type Catalog { ...Lookup<Ref<Book>> }
+type Book { title: Text }

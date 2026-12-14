@@ -1,5 +1,7 @@
 mod capability;
 mod expression;
+mod go_name;
+mod idl;
 mod inventory;
 use expression::Pattern;
 mod policy;
@@ -28,6 +30,14 @@ enum Generics {
 #[serde(deny_unknown_fields)]
 struct Definition {
     id: String,
+    #[serde(skip)]
+    contract_member: Option<String>,
+    #[serde(skip)]
+    allow_inferred_getter: bool,
+    #[serde(skip)]
+    sync_void: bool,
+    #[serde(skip)]
+    variadic_before_options: Option<String>,
     #[serde(default)]
     message: String,
     kind: Kind,
@@ -76,6 +86,50 @@ struct Definition {
 }
 
 impl Definition {
+    fn required(id: String, kind: Kind, language: Language, message: String) -> Self {
+        Self {
+            contract_member: Some(id.clone()),
+            allow_inferred_getter: false,
+            sync_void: false,
+            variadic_before_options: None,
+            id: format!("{id}.{language:?}").to_lowercase(),
+            kind,
+            language: Some(language),
+            message,
+            public: Some(true),
+            require: true,
+            path: None,
+            owner: None,
+            trait_name: None,
+            receiver: None,
+            implements: vec![],
+            associated_types: Default::default(),
+            select: None,
+            name: None,
+            canonical_name: None,
+            forbid: None,
+            forbid_type_path: None,
+            field_type: None,
+            signature: None,
+            parameters: None,
+            parameter_types: None,
+            returns: None,
+            is_static: None,
+            is_async: None,
+            readonly: None,
+            getter: None,
+            optional: None,
+            variadic: None,
+            parameter_optional: None,
+            parameter_variadic: None,
+            parameter_readonly: None,
+            generic_parameters: None,
+            required_methods: vec![],
+            required_fields: vec![],
+            required_values: vec![],
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         let callable = matches!(self.kind, Kind::Method | Kind::Function);
         let member = matches!(self.kind, Kind::Method | Kind::Field);
@@ -251,7 +305,8 @@ fn build(
         for rule in vocab.expand(def).with_context(|| format!("rule {id}"))? {
             let contract =
                 Contract::new(rule, vocab, strict).with_context(|| format!("rule {id}"))?;
-            if contract.signature.is_some()
+            if contract.def.require
+                || contract.signature.is_some()
                 || contract.parameter_types.is_some()
                 || contract.returns.is_some()
                 || contract.field_type.is_some()
@@ -295,7 +350,7 @@ impl Contract {
         let rust = rust::RustChecks::compile(&def, &vocab.types)?;
         let type_pattern =
             |text: &String| Pattern::compile(text, &vocab.types, def.language, strict);
-        let signature = def
+        let mut signature = def
             .signature
             .take()
             .map(|s| {
@@ -306,6 +361,19 @@ impl Contract {
                 )
             })
             .transpose()?;
+        if let (Some(sig), Some(wrapper)) = (&mut signature, &def.variadic_before_options) {
+            sig.lower_nonfinal_variadics(
+                wrapper,
+                vocab,
+                def.language.context("variadic mapping requires language")?,
+            )?;
+        }
+        if def.contract_member.is_some()
+            && def.language == Some(Language::Typescript)
+            && let Some(sig) = &mut signature
+        {
+            sig.typescript_rest();
+        }
         let pattern = |s: &Option<String>| s.as_deref().map(Regex::new).transpose();
         Ok(Self {
             path: def
@@ -350,7 +418,38 @@ impl Contract {
             && self.rust.selects(s)
             && self.select.as_ref().is_none_or(|r| r.is_match(&s.name))
     }
+    fn sync_void_error(&self, s: &Symbol) -> Option<String> {
+        if !self.def.sync_void {
+            return None;
+        }
+        let expected = match self.def.language? {
+            Language::Go => None,
+            Language::Rust if s.returns.is_none() => return None,
+            Language::Rust => Some("()"),
+            Language::Typescript => Some("void"),
+            Language::Python if s.returns.is_none() => return None,
+            Language::Python => Some("None"),
+        };
+        (s.returns.as_deref() != expected).then(|| {
+            format!(
+                "return: expected `{}`, found `{}`",
+                expected.unwrap_or("no result"),
+                s.returns.as_deref().unwrap_or("<untyped>")
+            )
+        })
+    }
     fn type_error(&self, s: &Symbol) -> Option<String> {
+        if let Some(error) = self.sync_void_error(s) {
+            return Some(error);
+        }
+        if let Some(expected) = self.def.is_async
+            && expected != s.modifiers.is_async
+        {
+            return Some(format!(
+                "expected async={expected}, found async={}",
+                s.modifiers.is_async
+            ));
+        }
         let mismatch = |label: &str, pattern: &Pattern, actual: Option<&str>| match pattern {
             Pattern::Missing(reason) => Some(reason.clone()),
             Pattern::Semantic(expected) if !actual.is_some_and(|v| expected.matches(v)) => {
@@ -358,6 +457,12 @@ impl Contract {
                     "{label}: expected `{}` ({}), found `{}`",
                     expected.concrete,
                     expected.expression,
+                    actual.unwrap_or("<untyped>")
+                ))
+            }
+            Pattern::Regex(expected) if !actual.is_some_and(|v| expected.is_match(v)) => {
+                Some(format!(
+                    "{label}: expected `{expected}`, found `{}`",
                     actual.unwrap_or("<untyped>")
                 ))
             }
@@ -389,16 +494,19 @@ impl Contract {
         let d = &self.def;
         let m = &s.modifiers;
         let p = &s.parameters;
-        self.name.as_ref().is_none_or(|r| r.is_match(&s.name))
+        self.sync_void_error(s).is_none()
+            && self.name.as_ref().is_none_or(|r| r.is_match(&s.name))
             && !self.forbid.as_ref().is_some_and(|r| r.is_match(&s.name))
-            && self
-                .returns
-                .as_ref()
-                .is_none_or(|p| s.returns.as_ref().is_some_and(|v| p.is_match(v)))
-            && self
-                .field_type
-                .as_ref()
-                .is_none_or(|p| s.field_type.as_ref().is_some_and(|v| p.is_match(v)))
+            && self.returns.as_ref().is_none_or(|p| {
+                s.returns.as_ref().is_some_and(|v| p.is_match(v))
+                    || (p.semantic().is_some()
+                        && s.unnamed_returns.as_ref().is_some_and(|v| p.is_match(v)))
+            })
+            && self.field_type.as_ref().is_none_or(|p| {
+                s.field_type
+                    .as_ref()
+                    .map_or(d.allow_inferred_getter && m.getter, |v| p.is_match(v))
+            })
             && d.is_static.is_none_or(|v| v == m.is_static)
             && d.is_async.is_none_or(|v| v == m.is_async)
             && d.readonly.is_none_or(|v| v == m.readonly)

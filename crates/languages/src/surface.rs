@@ -8,6 +8,41 @@ use std::{
 
 type Binding = (String, String);
 type Names = BTreeMap<String, Binding>;
+
+struct Base<T> {
+    target: T,
+    arguments: Vec<String>,
+}
+
+fn type_arguments(node: Node<'_>, r: &Reader<'_>) -> Vec<String> {
+    field(node, "type_arguments")
+        .into_iter()
+        .flat_map(children)
+        .map(|n| r.text(n).to_owned())
+        .collect()
+}
+
+// Substitute complete type variables rather than rewriting substrings, property
+// names or string literals. A method's own generic parameters shadow the class.
+fn specialize(member: &mut Symbol, bindings: &BTreeMap<String, String>) {
+    for ty in member
+        .returns
+        .iter_mut()
+        .chain(&mut member.field_type)
+        .chain(
+            member
+                .parameters
+                .iter_mut()
+                .filter_map(|p| p.annotation.as_mut()),
+        )
+    {
+        if !member.modifiers.generic_parameters.contains(ty)
+            && let Some(actual) = bindings.get(ty)
+        {
+            ty.clone_from(actual);
+        }
+    }
+}
 #[derive(Default)]
 struct Module {
     exports: Names,
@@ -15,7 +50,7 @@ struct Module {
     namespaces: BTreeMap<String, String>,
     aliases: BTreeMap<String, (usize, usize)>,
     stars: Vec<String>,
-    bases: BTreeMap<String, Vec<String>>,
+    bases: BTreeMap<String, Vec<Base<String>>>,
     locals: BTreeSet<String>,
     references: BTreeMap<(usize, usize), BTreeSet<String>>,
 }
@@ -148,13 +183,19 @@ impl Module {
                                 } else {
                                     t
                                 };
-                                bases.push(r.ts_type_reference(base).unwrap_or_else(|| text(base)));
+                                bases.push(Base {
+                                    target: r.ts_type_reference(base).unwrap_or_else(|| text(base)),
+                                    arguments: type_arguments(t, r),
+                                });
                             }
                         }
                         "class_heritage" => {
                             for clause in children(c) {
                                 if let Some(t) = field(clause, "value") {
-                                    bases.push(text(t));
+                                    bases.push(Base {
+                                        target: text(t),
+                                        arguments: type_arguments(clause, r),
+                                    });
                                 }
                             }
                         }
@@ -427,11 +468,18 @@ impl Project {
             }
         }
         let mut members: BTreeMap<Binding, Vec<Symbol>> = BTreeMap::new();
+        let mut formals = BTreeMap::new();
         for file in &self.files {
             if file.language != Language::Typescript {
                 continue;
             }
             for s in &file.symbols {
+                if s.kind == Kind::Type {
+                    formals.insert(
+                        (file.path.clone(), s.name.clone()),
+                        s.modifiers.generic_parameters.clone(),
+                    );
+                }
                 if let Some(owner) = &s.owner {
                     members
                         .entry((file.path.clone(), owner.clone()))
@@ -440,14 +488,19 @@ impl Project {
                 }
             }
         }
-        let mut parents: BTreeMap<Binding, Vec<Binding>> = BTreeMap::new();
+        let mut parents: BTreeMap<Binding, Vec<Base<Binding>>> = BTreeMap::new();
         for (path, m) in &self.modules {
             for (name, bases) in &m.bases {
                 parents.insert(
                     (path.clone(), name.clone()),
                     bases
                         .iter()
-                        .filter_map(|base| self.binding(path, base, &table))
+                        .filter_map(|base| {
+                            Some(Base {
+                                target: self.binding(path, &base.target, &table)?,
+                                arguments: base.arguments.clone(),
+                            })
+                        })
                         .collect(),
                 );
             }
@@ -480,9 +533,10 @@ impl Project {
                     }
                     if item.kind == Kind::Type {
                         let mut visited = BTreeSet::new();
-                        let mut queue = std::collections::VecDeque::from([key.clone()]);
+                        let mut queue =
+                            std::collections::VecDeque::from([(key.clone(), BTreeMap::new())]);
                         let mut shadowed = BTreeSet::new();
-                        while let Some(base) = queue.pop_front() {
+                        while let Some((base, bindings)) = queue.pop_front() {
                             if !visited.insert(base.clone()) {
                                 continue;
                             }
@@ -496,6 +550,7 @@ impl Project {
                                     ))
                                 {
                                     let mut inherited = member.clone();
+                                    specialize(&mut inherited, &bindings);
                                     inherited.owner = Some(alias.clone());
                                     inherited.line = item.line;
                                     inherited.column = item.column;
@@ -504,7 +559,20 @@ impl Project {
                             }
                             shadowed
                                 .extend(direct.map(|m| (m.name.clone(), m.modifiers.is_static)));
-                            queue.extend(parents.get(&base).into_iter().flatten().cloned());
+                            for parent in parents.get(&base).into_iter().flatten() {
+                                let actual = parent
+                                    .arguments
+                                    .iter()
+                                    .map(|arg| bindings.get(arg).unwrap_or(arg).clone());
+                                let env = formals
+                                    .get(&parent.target)
+                                    .into_iter()
+                                    .flatten()
+                                    .cloned()
+                                    .zip(actual)
+                                    .collect();
+                                queue.push_back((parent.target.clone(), env));
+                            }
                         }
                     }
                     file.symbols.push(item);

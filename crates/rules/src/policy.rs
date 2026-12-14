@@ -8,7 +8,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use mlang_core::Language;
 use mlang_core::Linter;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{
     collections::HashSet,
     fs,
@@ -19,6 +19,9 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 struct Document {
     extends: Vec<PathBuf>,
+    contracts: Vec<PathBuf>,
+    profiles: BTreeMap<Language, toml::Table>,
+    annotations: BTreeMap<String, super::idl::Convention>,
     scan: Scan,
     rule: Vec<Definition>,
     casing: BTreeMap<Language, Case>,
@@ -43,6 +46,7 @@ pub struct Policy {
     pub(super) signatures: Vec<std::sync::Arc<super::Contract>>,
     pub(super) capabilities: Vec<std::sync::Arc<super::capability::Check>>,
     pub typescript_entrypoints: Vec<String>,
+    contract_languages: BTreeSet<Language>,
     pub(crate) vocabulary: Vocabulary,
     pub(crate) compare: Comparison,
     include: GlobSet,
@@ -51,6 +55,16 @@ pub struct Policy {
 
 impl Policy {
     pub fn validate_languages(&self, files: &[mlang_core::Source]) -> Result<()> {
+        if !self.contract_languages.is_empty() {
+            for file in files {
+                ensure!(
+                    self.contract_languages.contains(&file.language),
+                    "no contract profile for {:?} ({})",
+                    file.language,
+                    file.path
+                );
+            }
+        }
         for contract in &self.signatures {
             if !files
                 .iter()
@@ -92,6 +106,22 @@ struct Loader {
     active: HashSet<PathBuf>,
     loaded: HashSet<PathBuf>,
     merged: Document,
+    builtins: BTreeSet<Language>,
+    documents: Vec<(Document, PathBuf)>,
+}
+
+// Keep explicit false, empty arrays and custom overrides. Named mappings merge
+// by key, while a setting such as fallback is replaced in its entirety.
+fn overlay(base: &mut toml::Table, settings: toml::Table) {
+    for (key, value) in settings {
+        if let (Some(toml::Value::Table(existing)), toml::Value::Table(extra)) =
+            (base.get_mut(&key), &value)
+        {
+            existing.extend(extra.clone());
+        } else {
+            base.insert(key, value);
+        }
+    }
 }
 
 impl Loader {
@@ -107,9 +137,18 @@ impl Loader {
             "policy cycle at {}",
             path.display()
         );
-        let doc: Document = toml::from_str(&fs::read_to_string(&path)?)
+        let mut doc: Document = toml::from_str(&fs::read_to_string(&path)?)
             .with_context(|| format!("invalid policy {}", path.display()))?;
-        for base in doc.extends {
+        for base in std::mem::take(&mut doc.extends) {
+            if let Some(name) = base.to_str().and_then(|s| s.strip_prefix("builtin:")) {
+                self.builtins.insert(match name {
+                    "typescript" => Language::Typescript,
+                    "go" => Language::Go,
+                    "rust" => Language::Rust,
+                    _ => anyhow::bail!("unknown built-in profile {name}"),
+                });
+                continue;
+            }
             self.visit(
                 &path
                     .parent()
@@ -117,6 +156,37 @@ impl Loader {
                     .join(base),
             )?;
         }
+        let dir = path.parent().context("missing policy directory")?;
+        self.documents.push((doc, dir.to_owned()));
+        self.active.remove(&path);
+        self.loaded.insert(path);
+        Ok(())
+    }
+
+    fn merge(&mut self, doc: Document, dir: &Path) -> Result<()> {
+        self.merged
+            .contracts
+            .extend(doc.contracts.iter().map(|p| dir.join(p)));
+        for (lang, mut profile) in doc.profiles {
+            if let Some(paths) = profile.get_mut("extensions") {
+                for extension in paths
+                    .as_array_mut()
+                    .context("extensions must be an array")?
+                {
+                    let resolved =
+                        dir.join(extension.as_str().context("extension must be a path")?);
+                    *extension = toml::Value::String(
+                        resolved.to_str().context("non-UTF8 extension path")?.into(),
+                    );
+                }
+            }
+            if self.builtins.contains(&lang) {
+                overlay(self.merged.profiles.entry(lang).or_default(), profile);
+            } else {
+                self.merged.profiles.insert(lang, profile);
+            }
+        }
+        self.merged.annotations.extend(doc.annotations);
         self.merged.scan.include.extend(doc.scan.include);
         self.merged.scan.exclude.extend(doc.scan.exclude);
         self.merged.rule.extend(doc.rule);
@@ -153,8 +223,6 @@ impl Loader {
         self.merged.compare.merge(doc.compare);
         self.merged.adapters.extend(doc.adapters);
         self.merged.capability.extend(doc.capability);
-        self.active.remove(&path);
-        self.loaded.insert(path);
         Ok(())
     }
 }
@@ -172,12 +240,53 @@ fn load_inner(path: Option<&Path>, analysis: bool) -> Result<Policy> {
     if let Some(path) = path {
         loader.visit(path)?;
     }
-    let doc = loader.merged;
+    // Defaults precede every explicit document, independent of import order.
+    for (lang, source) in [
+        (Language::Typescript, include_str!("typescript.toml")),
+        (Language::Go, include_str!("go.toml")),
+        (Language::Rust, include_str!("rust.toml")),
+    ] {
+        if loader.builtins.contains(&lang) {
+            loader.merge(toml::from_str(source)?, Path::new(""))?;
+        }
+    }
+    for (doc, dir) in std::mem::take(&mut loader.documents) {
+        loader.merge(doc, &dir)?;
+    }
+    let mut doc = loader.merged;
+    let profiles = doc
+        .profiles
+        .into_iter()
+        .map(|(lang, table)| {
+            let profile: super::idl::Profile = table
+                .try_into()
+                .with_context(|| format!("invalid {lang:?} profile"))?;
+            Ok((lang, profile))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    let shared = (!doc.contracts.is_empty())
+        .then(|| super::idl::Model::load(&doc.contracts, &mut doc.types))
+        .transpose()?;
     let vocabulary = Vocabulary {
         casing: doc.casing,
         types: super::expression::Types::compile(doc.types, doc.representations)?,
         parameters: doc.parameters,
     };
+    let mut bindings = super::idl::options::Bindings::default();
+    doc.rule.extend(super::idl::compile(
+        shared.as_ref(),
+        &profiles,
+        &doc.annotations,
+        &vocabulary,
+        &mut bindings,
+    )?);
+    doc.capability.extend(bindings.groups);
+    for (id, adapter) in bindings.adapters {
+        ensure!(
+            doc.adapters.insert(id.clone(), adapter).is_none(),
+            "duplicate adapter {id}"
+        );
+    }
     let compiled = if analysis && doc.rule.is_empty() && doc.capability.is_empty() {
         super::Compiled::default()
     } else {
@@ -190,6 +299,7 @@ fn load_inner(path: Option<&Path>, analysis: bool) -> Result<Policy> {
         vocabulary,
         compare: doc.compare,
         typescript_entrypoints: doc.scan.typescript_entrypoints,
+        contract_languages: profiles.keys().copied().collect(),
         include: globs(doc.scan.include)?,
         exclude: globs(doc.scan.exclude)?,
     })
@@ -199,10 +309,13 @@ pub fn compile(text: &str) -> Result<Linter> {
     let doc: Document = toml::from_str(text)?;
     ensure!(
         doc.extends.is_empty()
+            && doc.contracts.is_empty()
+            && doc.profiles.is_empty()
+            && doc.annotations.is_empty()
             && doc.scan.include.is_empty()
             && doc.scan.exclude.is_empty()
             && doc.scan.typescript_entrypoints.is_empty(),
-        "use load(path) for extends or scan filters"
+        "use load(path) for extends, contracts or scan filters"
     );
     build(
         doc.rule,

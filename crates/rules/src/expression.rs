@@ -353,6 +353,30 @@ impl Types {
         let result = resolver.eval(expr, &BTreeMap::new())?;
         Ok((!resolver.missing).then_some(result))
     }
+    /// Resolve embedded references in literal IDL bindings such as `Option<$text>`.
+    pub(crate) fn render_binding(&self, text: &str, lang: Language) -> Result<String> {
+        if !text.contains('$') {
+            return Ok(text.to_owned());
+        }
+        let expr = Expr::template(text)?;
+        self.render(&expr, lang)?
+            .with_context(|| format!("missing {lang:?} mapping for {text}"))
+    }
+
+    /// Inspect a direct representation application without splitting nested arguments.
+    pub(crate) fn arguments(text: &str, representation: &str) -> Result<Option<Vec<String>>> {
+        if !text.starts_with('$') {
+            return Ok(None);
+        }
+        let expr = Expr::parse(text)?;
+        match expr.0.as_slice() {
+            [Part::Reference(name, Some(args))] if name == representation => {
+                Ok(Some(args.iter().map(Expr::canonical).collect()))
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub fn resolve(&self, text: &str, language: Language) -> Result<Option<Semantic>> {
         let expr =
             Expr::parse(text).with_context(|| format!("invalid type expression `{text}`"))?;
@@ -360,6 +384,9 @@ impl Types {
             expression: expr.canonical(),
             concrete,
         }))
+    }
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.definitions.contains_key(name)
     }
     pub fn infer(&self, lang: Language, actual: &str) -> Option<String> {
         self.reverse

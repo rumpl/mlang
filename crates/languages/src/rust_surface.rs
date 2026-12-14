@@ -6,11 +6,21 @@ type Module = Vec<String>;
 #[derive(Default)]
 pub(super) struct File {
     scope: Module,
+    aliases: BTreeMap<usize, (String, Vec<String>)>,
+    blanket: BTreeMap<usize, Vec<String>>,
     modules: Vec<(Module, bool, bool)>,
     items: BTreeMap<usize, (Module, Option<String>)>,
     uses: Vec<(Module, String, Option<String>, bool)>,
 }
 impl File {
+    pub fn alias(&mut self, index: usize, base: String, args: Vec<String>) {
+        self.aliases.insert(index, (base, args));
+    }
+    pub fn blanket(&mut self, range: std::ops::Range<usize>, params: Vec<String>) {
+        for i in range {
+            self.blanket.insert(i, params.clone());
+        }
+    }
     pub fn enter(&mut self, name: String, public: bool, inline: bool) {
         self.scope.push(name);
         self.modules.push((self.scope.clone(), public, inline));
@@ -203,6 +213,21 @@ impl Graph {
                 }
             }
         }
+        // Resolve public aliases in their declaring module before projecting methods.
+        let mut aliases: BTreeMap<Target, Vec<(&String, &Vec<String>)>> = BTreeMap::new();
+        for (path, base) in &self.files {
+            let file = &files[path];
+            for (&i, (path_name, args)) in &file.aliases {
+                if let Some(names) = exported.get(&Target::Item(path.clone(), i))
+                    && let Some(binding) = self.lookup(&join(base, &file.items[&i].0), path_name)
+                {
+                    aliases
+                        .entry(binding.target)
+                        .or_default()
+                        .extend(names.iter().map(|name| (name, args)));
+                }
+            }
+        }
         for src in sources.iter_mut().filter(|s| s.language == Language::Rust) {
             let Some(base) = self.files.get(&src.path) else {
                 continue;
@@ -226,6 +251,28 @@ impl Graph {
                 } else {
                     Some(Target::Item(src.path.clone(), i))
                 };
+                if let Some(params) = info.blanket.get(&i)
+                    && let Some(instances) = target.as_ref().and_then(|t| aliases.get(t))
+                {
+                    for (owner, args) in instances {
+                        if params.len() != args.len() {
+                            continue;
+                        }
+                        let mut method = s.clone();
+                        method.owner = Some((*owner).clone());
+                        for ty in method.returns.iter_mut().chain(
+                            method
+                                .parameters
+                                .iter_mut()
+                                .filter_map(|p| p.annotation.as_mut()),
+                        ) {
+                            if let Some(pos) = params.iter().position(|p| p == ty) {
+                                *ty = args[pos].clone();
+                            }
+                        }
+                        src.symbols.push(method);
+                    }
+                }
                 if let Some(aliases) = target.and_then(|t| exported.get(&t)) {
                     for alias in aliases {
                         let mut item = s.clone();

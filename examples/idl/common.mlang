@@ -1,0 +1,6 @@
+extern type Text
+extern type Key
+
+template Lookup<T> {
+    @cancellable async fn get(id: Key) -> Result<T>
+}

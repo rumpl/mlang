@@ -40,6 +40,11 @@ pub struct Declaration {
     pub key: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub signature_rules: Vec<String>,
+    /// Explicit presence requirements selecting this declaration, not proof of conformance.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub required_by: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub required_values: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub semantic_returns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,7 +180,12 @@ impl Policy {
                     parameters: vec![vec![]; symbol.parameters.len()],
                     ..Default::default()
                 };
+                let mut required_by = BTreeSet::new();
+                let mut required_values = BTreeSet::new();
                 for check in &self.capabilities {
+                    if let Some(id) = check.requirement(language, original) {
+                        required_by.insert(id.to_owned());
+                    }
                     check.hints(language, original, &mut hints);
                 }
                 let mut signature_rules = vec![];
@@ -184,6 +194,10 @@ impl Policy {
                         && c.in_scope(file)
                         && c.selects(original)
                 }) {
+                    if c.def.require {
+                        required_by.insert(c.def.id.clone());
+                        required_values.extend(c.def.required_values.iter().cloned());
+                    }
                     hints
                         .returns
                         .extend(c.returns.as_ref().and_then(Pattern::semantic));
@@ -210,7 +224,9 @@ impl Policy {
                         .as_ref()
                         .is_some_and(|sig| sig.mismatch(&symbol.parameters).is_none())
                     {
-                        signature_rules.push(c.def.id.clone());
+                        // Profiles lower the same logical method to different argument lists.
+                        signature_rules
+                            .push(c.def.contract_member.as_ref().unwrap_or(&c.def.id).clone());
                     }
                 }
                 let choose = |actual: &str, candidates: Vec<&Semantic>| {
@@ -228,10 +244,14 @@ impl Policy {
                         None
                     }
                 };
-                let semantic_returns = symbol
-                    .returns
-                    .as_deref()
-                    .and_then(|actual| choose(actual, hints.returns));
+                let semantic_returns = symbol.returns.as_deref().and_then(|actual| {
+                    choose(actual, hints.returns.clone()).or_else(|| {
+                        symbol
+                            .unnamed_returns
+                            .as_deref()
+                            .and_then(|ty| choose(ty, hints.returns))
+                    })
+                });
                 let semantic_field_type = symbol
                     .field_type
                     .as_deref()
@@ -275,6 +295,8 @@ impl Policy {
                     semantic_parameter_types,
                     semantic_associated_types,
                     signature_rules,
+                    required_by,
+                    required_values,
                     language,
                     path: file.path.clone(),
                     key,

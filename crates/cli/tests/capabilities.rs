@@ -187,6 +187,38 @@ fn cross_file_enum_resolution() {
 }
 
 #[test]
+fn rust_aliases_expose_generic_methods_but_not_other_specializations() {
+    let mut project = Project::default();
+    project.add("lib.rs".into(), Rust, "mod handles; pub use handles::Wrapper; pub struct Info { pub r#type: Kind } pub type Book = Wrapper<Info>; type Private = Wrapper<Info>;").unwrap();
+    project.add("handles.rs".into(),Rust,"pub struct Wrapper<T>(T); impl<T: Clone> Wrapper<T> { pub fn info(&self) -> T {todo!()} pub fn set(&self, val:T) {} } impl Wrapper<Other> {pub fn unrelated(&self) {}} ").unwrap();
+    let files = project.finish(None, &[]).unwrap();
+    let public: Vec<_> = files
+        .iter()
+        .flat_map(|s| &s.symbols)
+        .filter(|s| s.public)
+        .collect();
+    let member = |owner: &str, name: &str| {
+        public
+            .iter()
+            .copied()
+            .find(|s| s.owner.as_deref() == Some(owner) && s.name == name)
+    };
+    assert_eq!(
+        member("Book", "info").unwrap().returns.as_deref(),
+        Some("Info")
+    );
+    assert_eq!(
+        member("Book", "set").unwrap().parameters[0]
+            .annotation
+            .as_deref(),
+        Some("Info")
+    );
+    assert!(member("Book", "unrelated").is_none());
+    assert!(member("Private", "info").is_none());
+    assert!(member("Info", "type").is_some());
+}
+
+#[test]
 fn rust_follows_public_modules_and_reexports_not_private_lookalikes() {
     let mut p = Project::default();
     for (path, code) in [

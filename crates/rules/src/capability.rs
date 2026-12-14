@@ -40,6 +40,8 @@ pub(super) struct Adapter {
 #[serde(deny_unknown_fields)]
 pub(super) struct Group {
     pub id: String,
+    #[serde(skip)]
+    logical_field: Option<String>,
     inputs: BTreeMap<String, Input>,
     bindings: BTreeMap<String, Binding>,
 }
@@ -69,7 +71,7 @@ struct Override {
 }
 pub(super) struct Check {
     id: String,
-    input: String,
+    logical_field: String,
     style: Style,
     owner: Option<String>,
     name: String,
@@ -91,7 +93,60 @@ fn spelling(v: &Vocabulary, lang: Language, ty: &str) -> Result<Semantic> {
         concrete: ty.into(),
     })
 }
+/// Lower one logical IDL field to the existing capability engine. The adapter
+/// is private to this binding: a Go option family can differ per field.
+pub(crate) struct FieldBinding {
+    pub language: Language,
+    pub logical_field: String,
+    pub owners: Vec<String>,
+    pub name: String,
+    pub returns: Option<String>,
+    pub signature: Option<Signature>,
+}
+
 impl Group {
+    pub(crate) fn field(
+        id: String,
+        input: String,
+        ty: String,
+        optional: bool,
+        binding: FieldBinding,
+        adapters: &mut Adapters,
+    ) -> Result<Self> {
+        let kind = match binding.language {
+            Language::Go => Style::GoOption,
+            Language::Rust => Style::RustSetter,
+            Language::Typescript => Style::TypescriptField,
+            Language::Python => anyhow::bail!("use a keyword capability for Python"),
+        };
+        let adapter = Adapter {
+            kind,
+            prefix: String::new(),
+            returns: binding.returns,
+            receiver: None,
+        };
+        ensure!(
+            adapters.insert(id.clone(), adapter).is_none(),
+            "duplicate adapter {id}"
+        );
+        let exception = Override {
+            name: Some(binding.name),
+            owners: None,
+            signature: binding.signature,
+        };
+        let target = Binding {
+            owners: binding.owners,
+            operation: None,
+            overrides: BTreeMap::from([(input.clone(), exception)]),
+        };
+        Ok(Self {
+            id: id.clone(),
+            logical_field: Some(binding.logical_field),
+            inputs: BTreeMap::from([(input, Input { ty, optional })]),
+            bindings: BTreeMap::from([(id, target)]),
+        })
+    }
+
     pub(super) fn install(
         self,
         adapters: &Adapters,
@@ -178,7 +233,10 @@ impl Group {
                         .with_context(|| format!("{}.{} ({key})", self.id, input))?;
                     let check = std::sync::Arc::new(Check {
                         id: self.id.clone(),
-                        input: input.clone(),
+                        logical_field: self
+                            .logical_field
+                            .clone()
+                            .unwrap_or_else(|| format!("{}.{input}", self.id)),
                         style,
                         owner,
                         name: name.clone(),
@@ -206,17 +264,20 @@ impl Group {
     }
 }
 impl Check {
+    pub(super) fn requirement(&self, lang: Language, s: &Symbol) -> Option<&str> {
+        (lang == self.style.language()
+            && s.kind == self.kind()
+            && s.owner == self.owner
+            && &s.name == self.operation.as_ref().unwrap_or(&self.name))
+        .then_some(&self.id)
+    }
     pub(super) fn hints<'a>(
         &'a self,
         lang: Language,
         s: &Symbol,
         hints: &mut super::inventory::Hints<'a>,
     ) {
-        if lang != self.style.language()
-            || s.kind != self.kind()
-            || s.owner != self.owner
-            || &s.name != self.operation.as_ref().unwrap_or(&self.name)
-        {
+        if self.requirement(lang, s).is_none() {
             return;
         }
         hints.returns.extend(
@@ -335,7 +396,7 @@ impl Rule for Check {
             column,
             language,
             rule: self.id.clone(),
-            message: format!("{}.{} ({owner}{name}): {detail}", self.id, self.input),
+            message: format!("{} ({owner}{name}): {detail}", self.logical_field),
         });
     }
 }

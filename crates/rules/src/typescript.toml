@@ -1,0 +1,61 @@
+# Opt-in TypeScript SDK conventions. Projects can override any setting.
+[casing]
+typescript = "camelCase"
+
+[representations.ref]
+parameters = ["T"]
+typescript = "{T}"
+
+[representations.result]
+parameters = ["T"]
+typescript = "Promise<{T}>"
+
+[representations.list]
+parameters = ["T"]
+typescript = "readonly {T}[]"
+
+[representations.args_or_options]
+parameters = ["T"]
+typescript = "readonly string[] | {T}"
+
+[profiles.typescript]
+async_result = "$result<{T}>"
+async_void = "$void_result"
+fallback = [{ name = "options", type = "RequestOptions", optional = true }]
+option_fields.signal = { type = "AbortSignal", optional = true }
+variadic_before_options = "$list<{T}>"
+field_suffixes.Duration = "Ms"
+open_enums = true
+public_names = '[a-z][A-Za-z0-9]*'
+symbol_keys = ["nodejs.util.inspect.custom", "Deno.customInspect"]
+names.asyncDispose = "[Symbol.asyncDispose]"
+names.asyncIterator = "[Symbol.asyncIterator]"
+annotations.cancellable = { cancellable = true }
+annotations.accessor = { property = true }
+annotations.factory = { static = true }
+annotations.native = { no_fallback = true }
+
+[representations.nullable]
+parameters = ["T"]
+typescript = "{T} | null"
+
+[representations.optional]
+parameters = ["T"]
+typescript = "{T}"
+
+[representations.stream]
+parameters = ["T"]
+typescript = "AsyncIterable<{T}>"
+
+[representations.map]
+parameters = ["K", "V"]
+typescript = "Record<{K}, {V}>"
+
+[types]
+unit = { typescript = "void" }
+text = { typescript = "string" }
+duration = { typescript = "number" }
+bool = { typescript = "boolean" }
+int = { typescript = "number" }
+bytes = { typescript = "Uint8Array" }
+void_result = { typescript = "Promise<void>" }

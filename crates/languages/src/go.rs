@@ -103,7 +103,26 @@ impl Reader<'_> {
                 }
             }
         }
-        s.returns = field(n, "result").map(|t| self.text(t).into());
+        if let Some(result) = field(n, "result") {
+            s.returns = Some(self.text(result).into());
+            if result.kind() == "parameter_list" {
+                let mut types = Vec::new();
+                let mut named = false;
+                for p in children(result) {
+                    let Some(ty) = field(p, "type") else { continue };
+                    let count = p.children_by_field_name("name", &mut p.walk()).count();
+                    named |= count > 0;
+                    types.extend(std::iter::repeat_n(self.text(ty), count.max(1)));
+                }
+                if named {
+                    s.unnamed_returns = Some(if types.len() == 1 {
+                        types[0].into()
+                    } else {
+                        format!("({})", types.join(", "))
+                    });
+                }
+            }
+        }
         if let Some(body) = field(n, "type")
             .filter(|t| t.kind() == "struct_type")
             .and_then(|t| t.named_child(0))

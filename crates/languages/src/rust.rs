@@ -13,6 +13,19 @@ impl Reader<'_> {
         match item.kind() {
             "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item" => {
                 if let Some(name) = name {
+                    if item.kind() == "type_item"
+                        && let Some(target) = field(item, "type")
+                        && target.kind() == "generic_type"
+                        && let (Some(base), Some(args)) =
+                            (field(target, "type"), field(target, "type_arguments"))
+                    {
+                        let arguments = children(args)
+                            .into_iter()
+                            .map(|arg| self.text(arg).to_owned())
+                            .collect();
+                        self.rust_info
+                            .alias(start, self.text(base).to_owned(), arguments);
+                    }
                     self.symbols
                         .push(self.declaration(item, Kind::Type, name, public));
                     if let Some(body) =
@@ -21,6 +34,10 @@ impl Reader<'_> {
                         for member in children(body) {
                             if let Some(id) = field(member, "name") {
                                 let mut f = self.symbol(Kind::Field, id, self.rust_public(member));
+                                // Raw identifiers escape Rust keywords, not the public field name.
+                                if let Some(raw) = f.name.strip_prefix("r#") {
+                                    f.name = raw.to_owned();
+                                }
                                 f.owner = Some(self.text(name).into());
                                 f.field_type = field(member, "type").map(|t| self.text(t).into());
                                 self.symbols.push(f);
@@ -65,6 +82,27 @@ impl Reader<'_> {
         } else {
             None
         };
+        if item.kind() == "impl_item"
+            && field(item, "trait").is_none()
+            && let Some(params) = field(item, "type_parameters")
+            && let Some(ty) = field(item, "type")
+            && let Some(args) = field(ty, "type_arguments")
+        {
+            // Only blanket inherent methods, not specializations such as impl Handle<Other>.
+            let names: Vec<_> = children(params)
+                .into_iter()
+                .filter_map(|p| field(p, "name"))
+                .map(|n| self.text(n).to_owned())
+                .collect();
+            if !names.is_empty()
+                && children(args)
+                    .iter()
+                    .map(|n| self.text(*n))
+                    .eq(names.iter().map(String::as_str))
+            {
+                self.rust_info.blanket(start..self.symbols.len(), names);
+            }
+        }
         self.rust_info.record(start..self.symbols.len(), target);
         if item.kind() == "enum_item" && start < self.symbols.len() {
             self.symbols[start].enum_values = Some(enums::rust_values(self, item));

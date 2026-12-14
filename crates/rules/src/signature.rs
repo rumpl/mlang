@@ -35,6 +35,24 @@ pub(crate) struct Expected {
     readonly: Option<bool>,
 }
 
+impl Item {
+    pub(crate) fn argument(
+        name: Option<String>,
+        annotation: String,
+        optional: bool,
+        variadic: bool,
+    ) -> Self {
+        Self::Parameter(Expected {
+            name,
+            annotation: Some(annotation),
+            semantic: None,
+            optional,
+            variadic,
+            readonly: None,
+        })
+    }
+}
+
 pub(crate) enum Resolved {
     Parameters(Vec<Expected>),
     Unmapped(String),
@@ -109,14 +127,7 @@ impl Expansion<'_> {
 
 impl Signature {
     pub fn single(name: Option<String>, annotation: String, optional: bool) -> Self {
-        Self::List(vec![Item::Parameter(Expected {
-            name,
-            annotation: Some(annotation),
-            semantic: None,
-            optional,
-            variadic: false,
-            readonly: None,
-        })])
+        Self::List(vec![Item::argument(name, annotation, optional, false)])
     }
     pub fn keyword_names(
         &self,
@@ -165,6 +176,74 @@ impl Signature {
 }
 
 impl Resolved {
+    pub(crate) fn first_type(&self) -> Option<&str> {
+        let Self::Parameters(params) = self else {
+            return None;
+        };
+        let p = params.first()?;
+        p.semantic
+            .as_ref()
+            .map(|s| s.concrete.as_str())
+            .or(p.annotation.as_deref())
+    }
+    // IDL variadics specify an element type. TypeScript annotates the rest array.
+    // Run after expansion: a rest argument followed by options is handled separately.
+    pub(crate) fn typescript_rest(&mut self) {
+        if let Self::Parameters(params) = self
+            && let Some(last) = params.last_mut().filter(|p| p.variadic)
+            && let Some(annotation) = &mut last.annotation
+        {
+            let array = |element: &str| {
+                if element.contains(['|', '&'])
+                    || element.starts_with("readonly ")
+                    || element.contains("=>")
+                {
+                    format!("({element})[]")
+                } else {
+                    format!("{element}[]")
+                }
+            };
+            *annotation = array(annotation);
+            if let Some(semantic) = &mut last.semantic {
+                semantic.concrete = array(&semantic.concrete);
+                semantic.expression = array(&semantic.expression);
+            }
+        }
+    }
+
+    // Only after group expansion do we know whether an options/token parameter
+    // follows a variadic argument. A final rest parameter stays variadic.
+    pub(crate) fn lower_nonfinal_variadics(
+        &mut self,
+        wrapper: &str,
+        vocab: &Vocabulary,
+        lang: Language,
+    ) -> Result<()> {
+        ensure!(
+            wrapper.contains("{T}"),
+            "variadic_before_options requires {{T}}"
+        );
+        if let Self::Parameters(params) = self
+            && let Some((_, leading)) = params.split_last_mut()
+        {
+            for p in leading.iter_mut().filter(|p| p.variadic) {
+                let element = p
+                    .annotation
+                    .as_deref()
+                    .context("array conversion requires an element type")?;
+                let annotation = wrapper.replace("{T}", element);
+                p.semantic = Some(
+                    vocab
+                        .types
+                        .resolve(&annotation, lang)?
+                        .context("missing variadic array representation")?,
+                );
+                p.annotation = Some(annotation);
+                p.variadic = false;
+            }
+        }
+        Ok(())
+    }
     pub fn semantic(&self, index: usize) -> Option<&crate::expression::Semantic> {
         match self {
             Self::Parameters(p) => p.get(index)?.semantic.as_ref(),

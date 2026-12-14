@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub(crate) enum Case {
     #[serde(rename = "PascalCase")]
     Pascal,
+    #[serde(rename = "Go")]
+    Go,
     #[serde(rename = "camelCase")]
     Camel,
     #[serde(rename = "snake_case")]
@@ -26,6 +28,7 @@ impl Vocabulary {
     pub(crate) fn spelling(&self, language: Language, name: &str) -> String {
         match self.casing.get(&language) {
             Some(Case::Pascal) => name.to_upper_camel_case(),
+            Some(Case::Go) => crate::go_name::exported(name),
             Some(Case::Camel) => name.to_lower_camel_case(),
             Some(Case::Snake) => name.to_snake_case(),
             None => name.into(),

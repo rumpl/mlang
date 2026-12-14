@@ -11,6 +11,140 @@ mlang --config mlang.toml path/to/sdk
 
 The default config is `mlang.toml` in the working directory. Pass a directory or a single file. Run **once per SDK**: two SDKs in the same language under one root can satisfy each other's required declarations.
 
+## Declare an API in `.mlang`
+
+A contract is an optional front end to the same rules, inventory and comparison engine. Run the [four-language example](examples/idl/mlang.toml):
+
+```sh
+cargo run -- --config examples/idl/mlang.toml examples/idl
+```
+
+```text
+extern type Key
+extern type Text
+
+type Book { title: Text }
+template Lookup<T> { @cancellable async fn get(id: Key) -> Result<T> }
+extern type Ref<T>
+type Catalog { ...Lookup<Ref<Book>> }
+```
+
+Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contracts` and profile `extensions` resolve relative to their declaring policy. `import "common.mlang"` resolves relative to the importing contract. The CLI rejects scans of languages without a configured profile. Use `load(path)` instead of `compile(text)` for file-backed policies. Library callers should invoke `Policy::validate_languages` on the scan before linting.
+
+### Grammar
+
+- `type Name<T> { field: T fn lookup(key: Text) -> T }` requires public declarations; arguments are ordered. `fn` may also appear at file scope. `fn f()` requires zero parameters and a synchronous void return (no result in Go, `void` in TypeScript, implicit or explicit `()` in Rust, implicit or explicit `None` in Python). Async calls use the profile's `void` convention. `-> _` leaves the result open. `fn f(*)` checks presence without constraining arguments, async modifiers or an omitted result. `field: _` requires an instance field without constraining its annotation.
+- `template Name<T> { ... }` declares a structural fragment. `...Name<Book>` expands members and type annotations, not an inheritance requirement. Imports are deduplicated; cycles, conflicting members, unknown references and wrong generic arities fail compilation when expanded. `extend Name { ... }` adds members to a declared type, for example from a profile extension.
+- `enum State { Ready = "ready" Pending = "in_progress" }` requires the serialized strings. A bare variant is its own exact wire value. Additional variants are allowed.
+- `extern type Key` uses `$key` from the semantic vocabulary by default. `extern type Map<K,V>` maps to `$map<...>`. `profiles.LANGUAGE.types` overrides these names with source spellings or semantic references. `field: T?` uses `optional` for a type wrapper or `optional_fields` to verify the field marker. `fn f(p: T?)` checks parameter optionality; `...args: T` checks variadic arguments. Use `//` comments and optional commas or semicolons between members. Identifiers are ASCII; quoted literals are single-line strings without escape processing.
+
+- In a shared contract, `type Id = Text` gives a semantic name to a type without requiring a public `Id` declaration. Use `type PortNumber = Int { rust: "u16" }` for an exception or `type Labels = Map<Text, Text>` for a composed type. When there is no common representation, declare the native spellings directly: `extern type Timestamp { go: "time.Time" typescript: "Date" rust: "SystemTime" }`.
+
+### Profiles and annotations
+
+`extends = ["builtin:go", "builtin:typescript", "builtin:rust"]` loads the selected language defaults before project settings. They map `Text`, `Bool`, `Int`, `Bytes`, `Unit`, `Duration`, `List`, `Map`, `Optional`, `Nullable`, `Stream` and fallible returns. Declare the external types you use in the contract, e.g. `extern type List<T>`. See the [Go](crates/rules/src/go.toml) and [Rust](crates/rules/src/rust.toml) profiles for exact spellings.
+
+`extends = ["builtin:typescript"]` opts into the [bundled TypeScript SDK profile](crates/rules/src/typescript.toml). It provides camelCase names, promises, cancellation via optional request options, readonly lists, millisecond suffixes, and standard Symbol hooks. Override only the differences under `[profiles.typescript]`. Explicit settings take precedence, including `false` and empty arrays. Named entries such as `names`, `annotations` and `option_fields` merge by key. Profiles without a built-in base retain their replacement semantics.
+
+Declare the **signature** independently of runtime behavior:
+
+```text
+fn close() -> Result<Void>
+async fn wait() -> Result<Exit>
+@cancellable async fn get(id: Key) -> Result<Item>
+```
+
+- `Result<T>` on a return applies `result` (or `void` for `Result<Void>`). Omit those mappings for languages that throw exceptions. `Void` means no successful value.
+- `async fn` applies `async_result` or `async_void` **after** the result mapping. It controls the async suffix and, with `async_keyword = true`, requires an async declaration except for checked awaitable factories. It does not imply cancellation or failure.
+- `@cancellable` applies the language profile's cancellation inputs, including on synchronous methods returning lazy streams. Go requires `ctx context.Context` first. TypeScript checks `signal?: AbortSignal` on the options object.
+
+These checks make no claims about blocking, completion timing or runtime cancellation. To migrate old `async fn` declarations that used all three conventions, add `@cancellable` and wrap the successful return in `Result<…>`. Profiles using a promise wrapper should move it from `result` to `async_result` and `void` to `async_void`.
+
+The signature order is **before → declared arguments → configured options or fallback → after**. For example:
+
+```toml
+[annotations.cancellable]
+cancellable = true
+
+[profiles.go]
+before = [{name="ctx", type="context.Context"}]
+result = "$result<{T}>"
+void = "error"
+
+[profiles.typescript]
+fallback = [{name="options", type="RequestOptions", optional=true}]
+result = "$result<{T}>"
+void = "Promise<void>"
+optional_fields = true
+
+[profiles.rust]
+async_keyword = true
+result = "$result<{T}>"
+void = "Result<()>"
+optional = "Option<{T}>"
+```
+
+Use `after = [{name="cancel", type="Token", optional=true}]` for a token that must come last, even when a call has configured options. An empty profile adds no parameters. `suffix` applies to async names after casing. `names` maps exact logical names to exceptions before case conversion, `accessors` lists types whose fields are synchronous zero-argument methods, and `required_fields` lists owners on which to check field optionality instead of enabling `optional_fields` globally. IDL parameter names are checked by default using the language's casing (Go keeps the declared spelling). Use `_: Type` to check the argument without prescribing its name. Each profile can load additional `extensions` files. A later profile with the same language replaces the earlier profile.
+
+For a TypeScript profile, `annotations.accessor = { property = true }` maps annotated synchronous, zero-argument instance reads to readonly fields or getters. Explicit annotations are checked; getters without a return annotation are not type-inferred. Use `field_suffixes.Duration = "Ms"` to suffix fields by logical type and `names = { Error = "ApiError", "Error.message" = "serverMessage" }` for scoped exceptions. `variadic_before_options = "$list<{T}>"` converts non-final variadics only after trailing arguments have been expanded. `open_enums = true` allows enum fields to include `| (string & {})` without relaxing the required literal values.
+
+Use `annotations.factory = { static = true }` for static constructors. `annotations.native = { no_fallback = true }` suppresses the fallback options parameter for calls with their own arguments; leading and trailing parameters still apply.
+
+In a Rust profile, `awaitable = "request"` checks synchronous factories (`&self` for methods) and `IntoFuture::Output`. For an async call ending in builder options, the compiler looks for `MethodRequest` or `MethodOwnerRequest` among the configured owners. Set `builders."Owner.method" = "OtherRequest"` for exceptions. If neither matches, the normal async return remains in effect. The `$request<Output, Builder>` representation must render its second argument. Factories sharing a builder must agree on the output expression.
+
+Non-generic `extern` types use their literal names if there is no vocabulary or profile mapping. A known semantic type with a missing language mapping still fails. Object options use the same field casing, scoped names, type suffixes and representations as ordinary fields. Explicit option overrides take precedence. In TypeScript, extension fields and shared `T?` fields check the optional marker. Mark shared fields `@required` to forbid `?` even when presence cannot be inferred from the source language. `public_names` is a full-match regex for public functions, methods and fields. In TypeScript, `symbol_keys` also permits Symbol methods and the listed `Symbol.for` keys. `all_optional` lists types where every public field must be optional.
+
+For cancellation use `option_fields.signal = { type = "AbortSignal", optional = true }` under the profile. The checker follows each cancellable call's options group (including derived methods), or the fallback when no group is configured. Its first expanded parameter must be a named options object; later parameters such as cursors are ignored. Empty groups and `no_fallback` calls without dedicated options add no requirement. A shared options type is checked once, including inherited fields.
+
+Use `[profiles.typescript.fields.cancellation]` with `owners = 'RequestOptions$'`, `name = 'signal'`, `type = 'AbortSignal'` and `optional = true` to require an optional instance field on each matching public type. `validate_on = 'Options$'` additionally checks its shape on other matching types that expose it.
+
+Declare `extern type Ref<T>` and use `Ref<Book>` only where a handle is expected. For example, `List<Ref<Book>>` maps to `[]*Book` in Go, `readonly Book[]` in TypeScript and `Vec<Book>` in Rust. `Ref` does not imply a Rust borrow or change other uses of `Book`.
+
+`@cancellable` enables cancellation inputs. `@accessor` keeps a value read as a method unless the profile maps it to a property. Other annotations are policy-defined. `@paged async fn list() -> Book` can require both a stream and a page operation without hardcoding either in the grammar:
+
+```toml
+[annotations.paged]
+options = "$filters"
+returns = "$stream<{T}>"
+derive = {name="{name}_page", options="$page_options", returns="$result<$page<{T}>>"}
+```
+
+`options` names a semantic parameter group and replaces `fallback`. A derived method inherits arguments and options unless overridden; its name is converted using the profile's casing. `returns` replaces the default result wrapper; `_` leaves the result open. `{T}` is the result after type, failure and async representations. A call annotation can take one identifier: for `@paged(book)`, `options = "${arg}_filters"` selects `$book_filters`. `[profiles.LANGUAGE.annotations.NAME]` replaces a shared annotation for one profile. Supply the referenced groups and representations in the policy. Profiles do not add parsers for new SDK languages.
+
+### Shared configuration inputs
+
+Declare the settings once, separate from their calling convention:
+
+```text
+extern type Text
+@options type PublishOptions {
+    displayName: Text?
+}
+type Catalog { async fn publish(options: PublishOptions?) }
+```
+
+```toml
+extends = ["builtin:go", "builtin:rust", "builtin:typescript"]
+
+[profiles.rust.options.PublishOptions]
+strategy = "builder"
+owners = ["PublishRequest", "BeginPublishRequest"]
+```
+
+`builtin:go` infers `...PublishOption` and `WithPublishDisplayName(string) PublishOption` from `PublishOptions`. Override `prefix`, `returns`, or `argument` under `[profiles.go.options.PublishOptions]` only when they differ. Go preserves explicit capitals and uses common initialisms (`clientId` → `ClientID`). A Go extension can declare native spellings locally, e.g. `extern type Transport { go: "*http.Client" }`.
+
+Rust takes no options parameter and checks `display_name` returning `Self` on **every** listed builder. TypeScript defaults to an object with `displayName?: string`, checked through inheritance. The final argument's `?` is separate from each field's `?`. An explicit options argument replaces fallback options but still receives `option_fields` checks. Functional and builder strategies support optional settings; put required inputs in ordinary parameters.
+
+`profiles.LANGUAGE.options.NAME.fields.INPUT` may override the concrete `name`, `type`, object `owner`, function `returns`, or setter `signature`. For an exceptional Go signature, `declaration = "withPlatform"` binds the capability to a checked function declaration in a `.mlang` extension. `types` in one options strategy overrides field type spellings locally. Declared options use the capability engine; legacy `[[capability]]` policies are still supported.
+
+### Calls with explicit options and cursors
+
+`@cancellable async fn listPage(options: ListOptions?, pageCursor: Cursor?) -> Result<Page<Item>>` keeps argument order and optionality in the contract. A parameter named `options` with a type ending in `Options` carries cancellation instead of adding fallback options. Use an annotation's `options_parameter` to select another name. A profile can set `argument_names.pageCursor = "cursor"`, `parameter_types.Cursor = "Option<&str>"` and `borrow_before.options = "Cursor"` to borrow filters only when followed by a cursor. `rest_array = "$list<{T}>"` converts a final variadic into an array, omittable in TypeScript. Go semantic return checks accept named results without changing the raw source spelling used in inventory and regex checks.
+
+`strategy = "positional"` on Go or Rust options expands fields in declaration order. Use field `name` and `type` overrides for native signatures, and `variadic = "fieldName"` for a final rest argument. The SDK need not declare the logical options type.
+
+Inventory JSON includes `required_by` for symbols selected by explicit presence requirements or capability bindings, and `required_values` for enums. These indicate coverage, not passing assertions. Run lint separately.
+
 ## Write a rule
 
 Append a `[[rule]]` to the policy. This contract works for `Client.Lookup(key string) string`, `Client.lookup(self, key: str) -> str` and `Client.lookup(key: string): string`.
@@ -299,6 +433,8 @@ Values are exact and case-sensitive. Extra values pass. Use `require = true` to 
 
 ## Rust package visibility
 
+With a crate root, direct aliases such as `pub type Book = Handle<BookInfo>` expose public methods from `impl<T> Handle<T>`. Standalone parameter and return annotations equal to `T` become `BookInfo`. This does not resolve nested occurrences, alias chains, trait bounds or specialized impls. Raw field identifiers such as `r#type` are checked as `type`.
+
 When `lib.rs` is scanned, `mlang` follows inline modules and conventional `name.rs` and `name/mod.rs` files. Only reachable `pub` declarations enter public checks and inventory. Named, grouped and glob `pub use` exports can expose items from private modules; `as` changes the public name. Inherent methods and explicit trait impls follow their target's public names, even from private implementation modules. A same-named type in another private module doesn't contribute members. Without a scanned `lib.rs`, Rust retains standalone declaration visibility.
 
 Keep the crate root and module files in the scan. `mlang` doesn't expand macros, evaluate `cfg` or `cfg_attr`, load `#[path]` modules, resolve dependency crates or model ambiguous glob imports. Mutually exclusive source branches may therefore be visible together. Scan one crate at a time and run `cargo check` for each supported feature set.
@@ -415,7 +551,7 @@ export type SandboxStatus = Wire.SandboxStatus;
 
 Both `import type * as Wire` and `import * as Wire` resolve `Wire.SandboxStatus` against the exports of `src/generated/types.gen.ts`. The generated module must export the member to its importer, but the package need not re-export that module. With `src/index.ts` as the entry point, inventory lists the public alias, its serialized `enum_values` and the generated file in `referenced_paths`. Missing or unexported members remain unresolved, even if a local declaration has the same name.
 
-The local module graph follows relative named and namespace imports, aliases, re-exports, star barrels and named class/interface bases. Inherited members appear on their public owner at the derived type's location. Local overrides win. The resolver is not the TypeScript compiler: external packages, path aliases, wildcard package entry maps, namespace re-exports (`export * as`), inferred types and generic substitution aren't resolved. Use explicit entry points for complex packages.
+The local module graph follows relative named and namespace imports, aliases, re-exports, star barrels and named class/interface bases. Inherited members appear on their public owner at the derived type's location. Local overrides win. Standalone generic parameters in inherited fields, parameters and returns are substituted through `extends` chains. The resolver is not the TypeScript compiler: external packages, path aliases, wildcard package entry maps, namespace re-exports (`export * as`), inferred types and nested generic substitution aren't resolved. Use explicit entry points for complex packages.
 
 ## Compose policies and filter files
 

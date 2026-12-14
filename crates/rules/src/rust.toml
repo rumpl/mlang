@@ -1,0 +1,46 @@
+[casing]
+rust = "snake_case"
+
+[representations.nullable]
+parameters = ["T"]
+rust = "Option<{T}>"
+
+[representations.optional]
+parameters = ["T"]
+rust = "Option<{T}>"
+
+[representations.ref]
+parameters = ["T"]
+rust = "{T}"
+
+[representations.result]
+parameters = ["T"]
+rust = "Result<{T}>"
+
+[representations.stream]
+parameters = ["T"]
+rust = "impl Stream<Item = Result<{T}>> + use<>"
+
+[representations.list]
+parameters = ["T"]
+rust = "Vec<{T}>"
+
+[representations.map]
+parameters = ["K", "V"]
+rust = "BTreeMap<{K}, {V}>"
+
+[types]
+unit = { rust = "()" }
+text = { rust = "String" }
+duration = { rust = "Duration" }
+bool = { rust = "bool" }
+int = { rust = "i32" }
+bytes = { rust = "Vec<u8>" }
+void_result = { rust = "$result<$unit>" }
+
+[profiles.rust]
+rest_array = "&[{T}]"
+async_keyword = true
+result = "$result<{T}>"
+void = "$void_result"
+optional = "Option<{T}>"

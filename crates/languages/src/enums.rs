@@ -120,6 +120,11 @@ impl Index {
                                         nodes.extend(children(t))
                                     }
                                     "literal_type" => append(&mut union.values, r.text(t)),
+                                    // An open string arm admits future values without naming
+                                    // any. The literal arms still have to cover required_values.
+                                    "intersection_type"
+                                        if r.text(t).split_whitespace().collect::<String>()
+                                            == "string&{}" => {}
                                     _ => {
                                         if let Some(reference) = r.ts_type_reference(t) {
                                             union.aliases.push(reference);

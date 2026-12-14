@@ -72,6 +72,9 @@ pub struct Symbol {
     pub public: bool,
     pub parameters: Vec<Parameter>,
     pub returns: Option<String>,
+    /// Go result types without local result names. Keep `returns` for source regexes.
+    #[serde(skip)]
+    pub unnamed_returns: Option<String>,
     pub line: usize,
     pub column: usize,
 }

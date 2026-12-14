@@ -1,0 +1,48 @@
+contracts = ["api.mlang"]
+
+[casing]
+go = "PascalCase"
+typescript = "camelCase"
+rust = "snake_case"
+python = "snake_case"
+
+[types.text]
+go = "string"
+typescript = "string"
+rust = "String"
+python = "str"
+
+[types.key]
+expression = "$text"
+rust = "&str"
+
+[representations.ref]
+parameters = ["T"]
+go = "*{T}"
+typescript = "{T}"
+rust = "{T}"
+python = "{T}"
+
+[representations.result]
+parameters = ["T"]
+go = "({T}, error)"
+typescript = "Promise<{T}>"
+rust = "Result<{T}>"
+python = "{T}"
+
+[annotations.cancellable]
+cancellable = true
+
+[profiles.go]
+before = [{ name = "ctx", type = "context.Context" }]
+result = "$result<{T}>"
+
+[profiles.typescript]
+fallback = [{ name = "options", type = "RequestOptions", optional = true }]
+async_result = "$result<{T}>"
+
+[profiles.rust]
+result = "$result<{T}>"
+
+[profiles.python]
+result = "$result<{T}>"

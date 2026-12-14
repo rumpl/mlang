@@ -143,6 +143,7 @@ impl Reader<'_> {
             public,
             parameters: vec![],
             returns: None,
+            unnamed_returns: None,
             line: pos.row + 1,
             column: pos.column + 1,
         }

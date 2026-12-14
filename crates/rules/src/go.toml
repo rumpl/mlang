@@ -1,0 +1,45 @@
+[casing]
+go = "Go"
+
+[representations.nullable]
+parameters = ["T"]
+go = "*{T}"
+
+[representations.optional]
+parameters = ["T"]
+go = "*{T}"
+
+[representations.ref]
+parameters = ["T"]
+go = "*{T}"
+
+[representations.result]
+parameters = ["T"]
+go = "({T}, error)"
+
+[representations.stream]
+parameters = ["T"]
+go = "iter.Seq2[{T}, error]"
+
+[representations.list]
+parameters = ["T"]
+go = "[]{T}"
+
+[representations.map]
+parameters = ["K", "V"]
+go = "map[{K}]{V}"
+
+[types]
+unit = { go = "struct{}" }
+text = { go = "string" }
+duration = { go = "time.Duration" }
+bool = { go = "bool" }
+int = { go = "int" }
+bytes = { go = "[]byte" }
+void_result = { go = "error" }
+
+[profiles.go]
+options_strategy = "functional"
+before = [{ name = "ctx", type = "context.Context" }]
+result = "$result<{T}>"
+void = "$void_result"
