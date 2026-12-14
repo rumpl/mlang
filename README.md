@@ -137,6 +137,10 @@ Rust takes no options parameter and checks `display_name` returning `Self` on **
 
 `profiles.LANGUAGE.options.NAME.fields.INPUT` may override the concrete `name`, `type`, object `owner`, function `returns`, or setter `signature`. For an exceptional Go signature, `declaration = "withPlatform"` binds the capability to a checked function declaration in a `.mlang` extension. `types` in one options strategy overrides field type spellings locally. Declared options use the capability engine; legacy `[[capability]]` policies are still supported.
 
+For Python, set `options_strategy = "keywords"` under `[profiles.python]` and `python = "snake_case"` under `[casing]`. A final `@options` parameter expands into named, keyword-capable parameters. Fields may appear in any order after the ordinary arguments. `displayName: Text?` expects `display_name: str` with a default; `?` does not imply a nullable annotation. Positional-only parameters and `**kwargs` cannot satisfy a named option. The full signature is still checked, including extra parameters. To check constructor options, use `names.init = "__init__"` and declare `extend Client { fn init(options: ClientOptions?) }` in the Python extension.
+
+With Python's `keywords` strategy, `options: ListOptions?` also expands an ordinary, non-generic record ending in `Options` into keywords. A following `pageCursor` remains a separate `page_cursor` parameter. The record class is required only if the contract also uses it as a value. Other profiles still check the declared record.
+
 ### Calls with explicit options and cursors
 
 `@cancellable async fn listPage(options: ListOptions?, pageCursor: Cursor?) -> Result<Page<Item>>` keeps argument order and optionality in the contract. A parameter named `options` with a type ending in `Options` carries cancellation instead of adding fallback options. Use an annotation's `options_parameter` to select another name. A profile can set `argument_names.pageCursor = "cursor"`, `parameter_types.Cursor = "Option<&str>"` and `borrow_before.options = "Cursor"` to borrow filters only when followed by a cursor. `rest_array = "$list<{T}>"` converts a final variadic into an array, omittable in TypeScript. Go semantic return checks accept named results without changing the raw source spelling used in inventory and regex checks.
@@ -429,7 +433,7 @@ Values are exact and case-sensitive. Extra values pass. Use `require = true` to 
 - Go: typed named constants in the same package and directory, including separate files and literal conversions. Computed values such as `iota` aren't evaluated.
 - TypeScript: literal unions, local or imported aliases, and enums with explicit literal initializers. Keep alias targets in the scan.
 - Rust: variant names with Serde `rename_all` and per-variant `rename` overrides. Custom serialization code isn't evaluated.
-- Python: `Enum`, `StrEnum`, `IntEnum` and `Literal` assignments. `auto()` and computed expressions aren't evaluated.
+- Python: `Enum`, `StrEnum`, `IntEnum`, subclasses of these bases in scanned modules, and `Literal` assignments. `auto()` and computed expressions aren't evaluated.
 
 ## Rust package visibility
 
@@ -617,7 +621,9 @@ Keep the policy outside the generated tree. Run `mlang --json --config policy.to
 - Rust (`.rs`): structs, enums, unions, aliases, traits, free functions, associated functions and methods, grouped `use` paths and `extern crate`. Method owners omit module paths and generics. Parameters exclude `self`. Only unrestricted `pub` declarations can enter the package surface.
 - TypeScript (`.ts`): named classes, interfaces, enums, type aliases, functions, function-valued variables, class/interface methods, static imports and module re-exports. Package visibility excludes private and protected members. Constructors aren't methods here.
 
-Go and Python extraction focuses on top-level declarations and direct members. Dynamic imports, local imports in functions and generated runtime members aren't resolved. Unsupported extensions are ignored. Directory scans skip `.git`, `node_modules`, `vendor`, `target`, `.venv` and `__pycache__`.
+Python resolves inherited members through local classes and direct imports within the scan. It collects `self` assignments in `__init__` and directly called instance helpers, using annotations, typed parameters and simple constructor calls for field types. A required signature can match any declared `@overload`; the implementation is not a separate public signature. When a required contract type is absent, its missing members aren't reported separately.
+
+Dynamic imports, local imports in functions and generated runtime members aren't resolved. Unsupported extensions are ignored. Directory scans skip `.git`, `node_modules`, `vendor`, `target`, `.venv` and `__pycache__`.
 
 ## Extend the workspace
 

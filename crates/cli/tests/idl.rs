@@ -990,6 +990,180 @@ fn explicit_setter_uses_its_declared_return_not_the_group_default() {
 }
 
 #[test]
+fn missing_owner_reports_only_the_type_until_it_exists() {
+    let fixture = Fixture::new(
+        "type Store { label: _ fn run() }",
+        "[profiles.python.names]\nStore='Repo'",
+    );
+    let p = load(&fixture.path()).unwrap();
+    let lint = |src: &str| {
+        p.linter
+            .lint(&[parse("app.py".into(), Language::Python, src).unwrap()])
+    };
+    let missing = lint("class Other: pass\n");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].rule, "idl.store.python");
+    assert_eq!(lint("class Repo: pass\n").len(), 2);
+}
+
+#[test]
+fn missing_options_report_one_type_not_every_field() {
+    let fixture = Fixture::new(
+        "extern type Text @options type Config { first: Text? second: Text? } @cancellable async fn open(options: Config?)",
+        "extends=['builtin:typescript']",
+    );
+    let p = load(&fixture.path()).unwrap();
+    let src = "export async function open(options?: Config): Promise<void> {}";
+    let hits = p
+        .linter
+        .lint(&[parse("index.ts".into(), Language::Typescript, src).unwrap()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].rule, "idl.config.typescript");
+}
+
+#[test]
+fn python_overload_group_requires_one_complete_match() {
+    let fixture = Fixture::new(
+        "extern type Text type Store { fn get(id: Text) -> Text }",
+        "[profiles.python.types]\nText='str'",
+    );
+    let p = load(&fixture.path()).unwrap();
+    let lint = |src: &str| {
+        p.linter
+            .lint(&[parse("app.py".into(), Language::Python, src).unwrap()])
+    };
+    let src = "class Store:\n    @overload\n    def get(self, id: int) -> str: ...\n    @typing.overload\n    def get(self, id: str) -> str: ...\n    def get(self, id): ...\n";
+    let hits = lint(src);
+    assert!(hits.is_empty(), "{hits:?}");
+    let hits = lint(&src.replace("id: str) -> str", "id: str) -> int"));
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].message.contains("no matching overload"));
+}
+
+#[test]
+fn python_record_options_expand_in_place_without_changing_other_profiles() {
+    let f = Fixture::new(
+        r#"
+extern type Text
+extern type Int
+type ListOptions { displayName: Text? limit: Int? }
+type Store {
+    @cancellable fn list(options: ListOptions?)
+    @cancellable fn listPage(options: ListOptions?, pageCursor: Text?)
+}
+"#,
+        r#"
+extends=['builtin:go','builtin:typescript']
+[casing]
+python='snake_case'
+[profiles.python]
+options_strategy='keywords'
+[types.text]
+python='str'
+[types.int]
+python='int'
+"#,
+    );
+    let p = load(&f.path()).unwrap();
+    let py = "class Store:\n    def list(self, *, limit: int=0, display_name: str=''): ...\n    def list_page(self, *, display_name: str='', limit: int=0, page_cursor: str=''): ...\n";
+    let lint = |s: &str| {
+        p.linter
+            .lint(&[parse("api.py".into(), Language::Python, s).unwrap()])
+    };
+    let go = "package api\ntype ListOptions struct { DisplayName string; Limit int }\ntype Store interface { List(ctx context.Context, options ListOptions); ListPage(ctx context.Context, options ListOptions, pageCursor string) }\n";
+    let ts = "export interface ListOptions { displayName?: string; limit?: number; signal?: AbortSignal } export interface Store { list(options?: ListOptions): void; listPage(options?: ListOptions, pageCursor?: string): void }";
+    let hits = p.linter.lint(&[
+        parse("api.py".into(), Language::Python, py).unwrap(),
+        parse("api.go".into(), Language::Go, go).unwrap(),
+        parse("api.ts".into(), Language::Typescript, ts).unwrap(),
+    ]);
+    assert!(hits.is_empty(), "{hits:?}");
+    for bad in [
+        py.replace("limit: int=0, display_name", "display_name"),
+        py.replace("page_cursor: str", "cursor: str"),
+        py.replace("def list_page", "def _list_page"),
+        py.replace("*, limit:", "*, extra: int=1, limit:"),
+    ] {
+        assert_eq!(lint(&bad).len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn python_keyword_records_still_check_value_uses() {
+    let f = Fixture::new(
+        "extern type Text type QueryOptions { label: Text? } fn list(options: QueryOptions?) fn save(value: QueryOptions) -> QueryOptions",
+        "[profiles.python]\noptions_strategy='keywords'\ntypes.Text='str'",
+    );
+    let policy = load(&f.path()).unwrap();
+    let lint = |s: &str| {
+        policy
+            .linter
+            .lint(&[parse("api.py".into(), Language::Python, s).unwrap()])
+    };
+    let src =
+        "def list(*, label: str=''): ...\ndef save(value: QueryOptions) -> QueryOptions: ...\n";
+    assert_eq!(lint(src).len(), 1);
+    assert!(lint(&format!("class QueryOptions:\n    label: str\n{src}")).is_empty());
+}
+
+#[test]
+fn python_options_are_named_parameters_not_a_record() {
+    let f = Fixture::new(
+        r#"
+extern type Text
+extern type Int
+@options type Config { displayName: Text limit: Int? }
+type Client { fn init(options: Config) fn create(id: Text, options: Config) }
+fn open(options: Config)
+"#,
+        r#"
+[casing]
+python = 'snake_case'
+[types]
+text = {python='str'}
+int = {python='int'}
+[profiles.python]
+options_strategy='keywords'
+names.init='__init__'
+"#,
+    );
+    let policy = load(&f.path()).unwrap();
+    let src = "class Client:\n    def __init__(self, *, display_name: str, limit: int = 1): ...\n    def create(self, id: str, *, limit: int = 1, display_name: str): ...\ndef open(display_name: str, limit: int = 1): ...\n";
+    let parse_file = |s: &str| parse("api.py".into(), Language::Python, s).unwrap();
+    let files = [parse_file(src)];
+    let hits = policy.linter.lint(&files);
+    assert!(hits.is_empty(), "{hits:?}");
+    let create = policy
+        .inventory(&files)
+        .into_iter()
+        .find(|d| d.symbol.name == "create")
+        .unwrap();
+    assert_eq!(create.semantic_parameter_types[1].as_deref(), Some("$int"));
+    let extra = src.replace("id: str, *", "id: str, extra: int, *");
+    let hits = policy.linter.lint(&[parse_file(&extra)]);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].message.contains("expected 3 parameters, found 4"));
+    for (from, to) in [
+        (
+            "limit: int = 1, display_name",
+            "limit: str = '', display_name",
+        ),
+        ("limit: int = 1, display_name", "limit: int, display_name"),
+        ("open(display_name: str,", "open(display_name: str, /,"),
+        (
+            "id: str, *, limit: int = 1, display_name: str",
+            "id: str, **kwargs",
+        ),
+        ("id: str, *", "other: str, *"),
+        ("__init__", "__other__"),
+        ("open(display_name: str,", "open(display_name: str = '',"),
+    ] {
+        let hits = policy.linter.lint(&[parse_file(&src.replace(from, to))]);
+        assert_eq!(hits.len(), 1, "{to}: {hits:?}");
+    }
+}
+
+#[test]
 fn builtin_go_infers_functional_options_and_native_extension_types() {
     let fixture = Fixture::new(
         "extern type Text @options type LoginOptions { clientId: Text? } fn login(options: LoginOptions?)",

@@ -20,6 +20,7 @@ pub(super) enum Strategy {
     Functional,
     Builder,
     Positional,
+    Keywords,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -70,7 +71,72 @@ impl Options {
     }
 }
 
+impl Param {
+    pub(super) fn is_options_record(&self) -> bool {
+        self.name == "options" && self.ty.name.ends_with("Options")
+    }
+}
+
 impl Compiler<'_> {
+    // A record used as `options: FooOptions` is a keyword group in Python.
+    // A use elsewhere (a return, field, or ordinary parameter) still requires the record.
+    pub(super) fn infer_keyword_records(&mut self, expanded: &Map<Vec<Item>>) -> Result<()> {
+        if self.lang != Language::Python || self.profile.options_strategy != Strategy::Keywords {
+            return Ok(());
+        }
+        use std::collections::BTreeSet;
+        fn record_use<'a>(ty: &'a Ty, used: &mut BTreeSet<&'a str>) {
+            used.insert(&ty.name);
+            for arg in &ty.args {
+                record_use(arg, used)
+            }
+        }
+        let mut candidates = BTreeSet::new();
+        let mut used = BTreeSet::new();
+        for item in expanded.values().flatten().chain(&self.model.functions) {
+            match &item.member {
+                Member::Call { params, output, .. } => {
+                    for p in params.iter().flatten() {
+                        if p.is_options_record() && !p.variadic && p.ty.args.is_empty() {
+                            candidates.insert(p.ty.name.as_str());
+                        } else {
+                            record_use(&p.ty, &mut used)
+                        }
+                    }
+                    if let Some(ty) = output {
+                        record_use(ty, &mut used)
+                    }
+                }
+                Member::Field(Some(ty)) => record_use(ty, &mut used),
+                _ => {}
+            }
+        }
+        for name in candidates {
+            let Some(items) = expanded.get(name) else {
+                continue;
+            };
+            if self.options.contains_key(name)
+                || !self.model.declarations[name].params.is_empty()
+                || items.is_empty()
+                || !items
+                    .iter()
+                    .all(|i| matches!(i.member, Member::Field(Some(_))))
+            {
+                continue;
+            }
+            self.register_options(name, items)
+                .with_context(|| self.model.declarations[name].location.clone())?;
+            self.keyword_records
+                .insert(name.to_owned(), used.contains(name));
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_options_argument(&self, p: &Param) -> bool {
+        self.options.contains_key(&p.ty.name)
+            && (!self.keyword_records.contains_key(&p.ty.name) || p.is_options_record())
+    }
+
     pub(super) fn register_options(&mut self, name: &str, items: &[Item]) -> Result<()> {
         let default = self.profile.options_strategy;
         let mut config = self.profile.options.get(name).cloned().unwrap_or_default();
@@ -83,6 +149,7 @@ impl Compiler<'_> {
                     | (Strategy::Functional, Language::Go)
                     | (Strategy::Builder, Language::Rust)
                     | (Strategy::Positional, Language::Go | Language::Rust)
+                    | (Strategy::Keywords, Language::Python)
             ),
             "unsupported options strategy for {name} in {:?}",
             self.lang
@@ -106,7 +173,11 @@ impl Compiler<'_> {
                     && config.returns.is_none()),
             "functional settings on {name}"
         );
-        if strategy == Strategy::Positional {
+        ensure!(
+            strategy == Strategy::Positional || config.variadic.is_none(),
+            "variadic requires positional options"
+        );
+        if matches!(strategy, Strategy::Positional | Strategy::Keywords) {
             let mut args = vec![];
             for (i, item) in items.iter().enumerate() {
                 let Member::Field(Some(ty)) = &item.member else {
@@ -123,21 +194,31 @@ impl Compiler<'_> {
                         && f.returns.is_none()
                         && f.declaration.is_none()
                         && f.owner.is_none()),
-                    "{name}: positional fields only support name and type overrides"
+                    "{name}: expanded fields only support name and type overrides"
                 );
-                let actual = field
-                    .and_then(|f| f.name.clone())
-                    .unwrap_or_else(|| item.name.clone());
-                let annotation =
-                    field
-                        .and_then(|f| f.ty.clone())
-                        .unwrap_or(self.ty(ty, &[], false)?);
-                args.push(Argument::argument(
-                    Some(actual),
-                    annotation,
-                    false,
-                    variadic,
-                ));
+                let keyword = strategy == Strategy::Keywords;
+                let actual = field.and_then(|f| f.name.clone()).unwrap_or_else(|| {
+                    if keyword {
+                        self.field_name(name, &item.name, Some(ty))
+                    } else {
+                        item.name.clone()
+                    }
+                });
+                let annotation = field
+                    .and_then(|f| f.ty.as_ref())
+                    .or_else(|| config.types.get(&ty.name))
+                    .cloned()
+                    .unwrap_or(self.ty(ty, &[], false)?);
+                args.push(if keyword {
+                    ensure!(
+                        item.annotations.is_empty(),
+                        "{}: unexpected option annotation",
+                        item.location
+                    );
+                    Argument::keyword(actual, self.binding(annotation)?, ty.optional)
+                } else {
+                    Argument::argument(Some(actual), annotation, false, variadic)
+                });
             }
             ensure!(
                 config
@@ -146,12 +227,7 @@ impl Compiler<'_> {
                     .is_none_or(|k| items.iter().any(|i| i.name == *k)),
                 "{name}: unknown variadic field"
             );
-            self.positional.insert(name.to_owned(), args);
-        } else {
-            ensure!(
-                config.variadic.is_none(),
-                "variadic requires positional options"
-            );
+            self.expanded_options.insert(name.to_owned(), args);
         }
         self.options.insert(name.to_owned(), config);
         Ok(())
@@ -193,7 +269,7 @@ impl Compiler<'_> {
                             .clone(),
                     ),
                 ),
-                Strategy::Positional => unreachable!(),
+                Strategy::Positional | Strategy::Keywords => unreachable!(),
                 Strategy::Builder => (config.owners.clone(), Some("Self".into())),
                 Strategy::Object => (
                     vec![field.owner.clone().unwrap_or_else(|| self.name(name))],
@@ -259,6 +335,8 @@ impl Compiler<'_> {
                 .cloned()
                 .unwrap_or(base);
             let binding = FieldBinding {
+                required_owner: strategy == Strategy::Object
+                    && owners.first() == Some(&self.name(name)),
                 language: self.lang,
                 logical_field: format!("{logical} at {}", item.location),
                 owners,
@@ -279,37 +357,24 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    /// Split off the final logical options argument before adding cancellation.
-    pub(super) fn options_argument<'p>(
+    pub(super) fn options_argument(
         &mut self,
-        params: &'p [Param],
+        param: &Param,
         contextual: bool,
-    ) -> Result<(&'p [Param], Vec<Argument>)> {
-        let Some((last, leading)) = params.split_last() else {
-            return Ok((params, vec![]));
-        };
-        ensure!(
-            !leading
-                .iter()
-                .any(|p| self.options.contains_key(&p.ty.name)),
-            "options must be the final argument"
-        );
+    ) -> Result<Vec<Argument>> {
         let Ty {
             name,
             optional,
             args,
-        } = &last.ty;
-        if !self.options.contains_key(name) {
-            return Ok((params, vec![]));
-        }
+        } = &param.ty;
         ensure!(
-            args.is_empty() && !last.variadic,
+            args.is_empty() && !param.variadic,
             "expected a plain options argument"
         );
         let config = &self.options[name];
         let strategy = config.strategy(self.profile.options_strategy);
         ensure!(
-            *optional || strategy == Strategy::Object,
+            *optional || matches!(strategy, Strategy::Object | Strategy::Keywords),
             "required options cannot be erased or variadic"
         );
         let arg = match strategy {
@@ -319,13 +384,15 @@ impl Compiler<'_> {
                     self.option_owners.insert(owner.clone());
                 }
                 Some(Argument::argument(
-                    (last.name != "_").then(|| self.vocab.spelling(self.lang, &last.name)),
+                    (param.name != "_").then(|| self.vocab.spelling(self.lang, &param.name)),
                     owner,
                     *optional,
                     false,
                 ))
             }
-            Strategy::Positional => return Ok((leading, self.positional[name].clone())),
+            Strategy::Positional | Strategy::Keywords => {
+                return Ok(self.expanded_options[name].clone());
+            }
             Strategy::Functional => Some(Argument::argument(
                 None,
                 config
@@ -339,6 +406,6 @@ impl Compiler<'_> {
             )),
             Strategy::Builder => None,
         };
-        Ok((leading, arg.into_iter().collect()))
+        Ok(arg.into_iter().collect())
     }
 }

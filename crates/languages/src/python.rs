@@ -55,6 +55,13 @@ impl Reader<'_> {
                 .map(children)
                 .unwrap_or_default();
             let decorated = |text: &str| decorators.iter().any(|d| self.text(*d) == text);
+            s.overload = [
+                "@overload",
+                "@typing.overload",
+                "@typing_extensions.overload",
+            ]
+            .iter()
+            .any(|tag| decorated(tag));
             s.modifiers.is_static = decorated("@staticmethod");
             self.signature(n, &mut s);
             if owner.is_some() && decorated("@property") {

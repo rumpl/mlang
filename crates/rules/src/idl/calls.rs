@@ -98,7 +98,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn arguments(
-        &self,
+        &mut self,
         params: &[Param],
         generics: &[String],
         style: &CallStyle,
@@ -113,49 +113,51 @@ impl<'a> Compiler<'a> {
                 "no argument named {key}"
             );
         }
-        params
-            .iter()
-            .enumerate()
-            .map(|(index, p)| {
-                // Go parameter names are local, not exported PascalCase members.
-                let name = (p.name != "_").then(|| match self.lang {
-                    mlang_core::Language::Go => p.name.clone(),
-                    _ => self.vocab.spelling(self.lang, &p.name),
-                });
-                let mut ty = self.ty(&p.ty, generics, false)?;
-                if let Some(pattern) = self.profile.parameter_types.get(&p.ty.name) {
-                    ty = wrap(pattern, &ty);
-                }
-                if let Some(next) = params.get(index + 1)
-                    && self.profile.borrow_before.get(&p.name) == Some(&next.ty.name)
-                {
-                    ty = format!("&{ty}");
-                }
-                if let Some(pattern) = style.argument_types.get(&p.name) {
-                    ty = wrap(pattern, &ty);
-                }
-                let name = self.profile.argument_names.get(&p.name).cloned().or(name);
-                let array = style
-                    .rest_array
-                    .as_ref()
-                    .or(self.profile.rest_array.as_ref())
-                    .filter(|_| p.variadic);
-                let as_array = array.is_some();
-                if let Some(pattern) = array {
-                    ty = wrap(pattern, &ty);
-                }
-                Ok(Argument::argument(
-                    name,
-                    self.binding(ty)?,
-                    (as_array || p.ty.optional)
-                        && matches!(
-                            self.lang,
-                            mlang_core::Language::Typescript | mlang_core::Language::Python
-                        ),
-                    p.variadic && !as_array,
-                ))
-            })
-            .collect()
+        let mut args = Vec::new();
+        for (index, p) in params.iter().enumerate() {
+            if self.is_options_argument(p) {
+                args.extend(self.options_argument(p, style.cancellable)?);
+                continue;
+            }
+            // Go parameter names are local, not exported PascalCase members.
+            let name = (p.name != "_").then(|| match self.lang {
+                mlang_core::Language::Go => p.name.clone(),
+                _ => self.vocab.spelling(self.lang, &p.name),
+            });
+            let mut ty = self.ty(&p.ty, generics, false)?;
+            if let Some(pattern) = self.profile.parameter_types.get(&p.ty.name) {
+                ty = wrap(pattern, &ty);
+            }
+            if let Some(next) = params.get(index + 1)
+                && self.profile.borrow_before.get(&p.name) == Some(&next.ty.name)
+            {
+                ty = format!("&{ty}");
+            }
+            if let Some(pattern) = style.argument_types.get(&p.name) {
+                ty = wrap(pattern, &ty);
+            }
+            let name = self.profile.argument_names.get(&p.name).cloned().or(name);
+            let array = style
+                .rest_array
+                .as_ref()
+                .or(self.profile.rest_array.as_ref())
+                .filter(|_| p.variadic);
+            let as_array = array.is_some();
+            if let Some(pattern) = array {
+                ty = wrap(pattern, &ty);
+            }
+            args.push(Argument::argument(
+                name,
+                self.binding(ty)?,
+                (as_array || p.ty.optional)
+                    && matches!(
+                        self.lang,
+                        mlang_core::Language::Typescript | mlang_core::Language::Python
+                    ),
+                p.variadic && !as_array,
+            ));
+        }
+        Ok(args)
     }
 
     fn signature(
@@ -254,11 +256,10 @@ impl<'a> Compiler<'a> {
             && style.options.is_none()
             && style.options_parameter.is_none()
             && !style.no_fallback
-            && params.iter().flatten().any(|p| {
-                p.name == "options"
-                    && !self.options.contains_key(&p.ty.name)
-                    && p.ty.name.ends_with("Options")
-            })
+            && params
+                .iter()
+                .flatten()
+                .any(|p| p.is_options_record() && !self.is_options_argument(p))
         {
             style.options_parameter = Some("options".into());
         }
@@ -287,19 +288,22 @@ impl<'a> Compiler<'a> {
         {
             style.returns = self.infer_builder(owner, &item.name, config)?;
         }
-        let mut options_arg = vec![];
-        let mut params = params.as_deref();
+        let params = params.as_deref();
         if let Some(list) = params
-            && list.iter().any(|p| self.options.contains_key(&p.ty.name))
+            && let Some(index) = list.iter().position(|p| self.is_options_argument(p))
         {
             ensure!(
                 style.options.is_none()
                     && !style.derive.as_ref().is_some_and(|v| v.options.is_some()),
                 "cannot combine a declared options object with an options group"
             );
-            let (leading, arg) = self.options_argument(list, contextual)?;
-            params = Some(leading);
-            options_arg = arg;
+            let trailing = &list[index + 1..];
+            ensure!(
+                trailing.is_empty()
+                    || (self.keyword_records.contains_key(&list[index].ty.name)
+                        && !trailing.iter().any(|p| self.is_options_argument(p))),
+                "options must be the final argument"
+            );
             style.no_fallback = true;
         }
         if contextual {
@@ -310,12 +314,20 @@ impl<'a> Compiler<'a> {
                 self.collect_options(variant.options.as_ref(), style.no_fallback)?;
             }
         }
+        let arguments = params
+            .map(|list| self.arguments(list, generics, &style))
+            .transpose()?;
         let suffix = if is_async {
             self.profile.suffix.as_str()
         } else {
             ""
         };
-        rule.select = Some(exact(&format!("{}{suffix}", self.spelling(&item.name))));
+        let mapped = format!("{}{suffix}", self.spelling(&item.name));
+        // The parser treats leading underscores as private, including Python constructors.
+        if self.lang == mlang_core::Language::Python && owner.is_some() && mapped == "__init__" {
+            rule.public = None;
+        }
+        rule.select = Some(exact(&mapped));
         if style.is_static {
             ensure!(
                 rule.owner.is_some() && !style.property,
@@ -376,7 +388,6 @@ impl<'a> Compiler<'a> {
                     && !fallible
                     && !contextual
                     && params.is_some_and(<[_]>::is_empty)
-                    && options_arg.is_empty()
                     && output.is_some()
                     && style.options.is_none()
                     && style.derive.is_none(),
@@ -390,7 +401,7 @@ impl<'a> Compiler<'a> {
             rule.allow_inferred_getter = true;
             return Ok(vec![rule]);
         }
-        let Some(params) = params else {
+        let Some(args) = arguments else {
             ensure!(
                 !is_async
                     && !fallible
@@ -401,8 +412,6 @@ impl<'a> Compiler<'a> {
             );
             return Ok(vec![rule]);
         };
-        let mut args = self.arguments(params, generics, &style)?;
-        args.extend(options_arg);
         rule.variadic_before_options
             .clone_from(&self.profile.variadic_before_options);
         rule.signature =

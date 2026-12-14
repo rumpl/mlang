@@ -42,6 +42,8 @@ pub(super) struct Group {
     pub id: String,
     #[serde(skip)]
     logical_field: Option<String>,
+    #[serde(skip)]
+    required_owner: bool,
     inputs: BTreeMap<String, Input>,
     bindings: BTreeMap<String, Binding>,
 }
@@ -72,6 +74,7 @@ struct Override {
 pub(super) struct Check {
     id: String,
     logical_field: String,
+    required_owner: bool,
     style: Style,
     owner: Option<String>,
     name: String,
@@ -98,6 +101,7 @@ fn spelling(v: &Vocabulary, lang: Language, ty: &str) -> Result<Semantic> {
 pub(crate) struct FieldBinding {
     pub language: Language,
     pub logical_field: String,
+    pub required_owner: bool,
     pub owners: Vec<String>,
     pub name: String,
     pub returns: Option<String>,
@@ -142,6 +146,7 @@ impl Group {
         Ok(Self {
             id: id.clone(),
             logical_field: Some(binding.logical_field),
+            required_owner: binding.required_owner,
             inputs: BTreeMap::from([(input, Input { ty, optional })]),
             bindings: BTreeMap::from([(id, target)]),
         })
@@ -233,6 +238,7 @@ impl Group {
                         .with_context(|| format!("{}.{} ({key})", self.id, input))?;
                     let check = std::sync::Arc::new(Check {
                         id: self.id.clone(),
+                        required_owner: self.required_owner,
                         logical_field: self
                             .logical_field
                             .clone()
@@ -366,7 +372,9 @@ impl Rule for Check {
         let mut failure = None;
         let mut anchor = None;
         for file in files.iter().filter(|f| f.language == language) {
-            anchor.get_or_insert((file.path.as_str(), 1, 1));
+            if !self.required_owner {
+                anchor.get_or_insert((file.path.as_str(), 1, 1));
+            }
             for s in file.symbols.iter().filter(|s| s.public) {
                 if s.kind == Kind::Type && Some(&s.name) == self.owner.as_ref() {
                     anchor = Some((&file.path, s.line, s.column));

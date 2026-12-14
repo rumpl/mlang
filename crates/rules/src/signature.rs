@@ -33,9 +33,22 @@ pub(crate) struct Expected {
     #[serde(default)]
     variadic: bool,
     readonly: Option<bool>,
+    #[serde(skip)]
+    keyword: bool,
 }
 
 impl Item {
+    pub(crate) fn keyword(name: String, annotation: String, optional: bool) -> Self {
+        Self::Parameter(Expected {
+            name: Some(name),
+            annotation: Some(annotation),
+            semantic: None,
+            optional,
+            variadic: false,
+            readonly: None,
+            keyword: true,
+        })
+    }
     pub(crate) fn argument(
         name: Option<String>,
         annotation: String,
@@ -49,6 +62,7 @@ impl Item {
             optional,
             variadic,
             readonly: None,
+            keyword: false,
         })
     }
 }
@@ -171,6 +185,15 @@ impl Signature {
             ensure!(!strict, "{reason}");
             return Ok(Resolved::Unmapped(reason));
         }
+        if expansion.parameters.iter().any(|p| p.keyword) {
+            let mut names = std::collections::BTreeSet::new();
+            for name in expansion.parameters.iter().filter_map(|p| p.name.as_ref()) {
+                ensure!(
+                    names.insert(name),
+                    "duplicate parameter `{name}` in keyword signature"
+                );
+            }
+        }
         Ok(Resolved::Parameters(expansion.parameters))
     }
 }
@@ -250,11 +273,30 @@ impl Resolved {
             Self::Unmapped(_) | Self::MissingType(_) => None,
         }
     }
+    pub(crate) fn parameter_semantic(
+        &self,
+        index: usize,
+        actual: &Parameter,
+    ) -> Option<&crate::expression::Semantic> {
+        let Self::Parameters(params) = self else {
+            return None;
+        };
+        expected_at(params, index, actual)?.semantic.as_ref()
+    }
     pub fn mismatch(&self, actual: &[Parameter]) -> Option<String> {
         let expected = match self {
             Self::Parameters(list) => list,
             Self::Unmapped(reason) | Self::MissingType(reason) => return Some(reason.clone()),
         };
+        for option in expected.iter().filter(|p| p.keyword) {
+            let name = option.name.as_deref().expect("keyword has a name");
+            if !actual
+                .iter()
+                .any(|p| p.name == name && !p.positional_only && !p.variadic)
+            {
+                return Some(format!("missing keyword `{name}`"));
+            }
+        }
         if expected.len() != actual.len() {
             return Some(format!(
                 "expected {} parameters, found {}",
@@ -262,7 +304,10 @@ impl Resolved {
                 actual.len()
             ));
         }
-        for (index, (e, a)) in expected.iter().zip(actual).enumerate() {
+        for (index, a) in actual.iter().enumerate() {
+            let Some(e) = expected_at(expected, index, a) else {
+                return Some(format!("unexpected keyword `{}`", a.name));
+            };
             let detail = if let Some(name) = &e.name
                 && name != &a.name
             {
@@ -299,8 +344,25 @@ impl Resolved {
             } else {
                 continue;
             };
+            if e.keyword {
+                return Some(format!("keyword `{}`: {detail}", a.name));
+            }
             return Some(format!("parameter {}: {detail}", index + 1));
         }
         None
     }
+}
+
+// Only the expanded options block is unordered. Ordinary arguments retain their positions.
+fn expected_at<'a>(
+    params: &'a [Expected],
+    index: usize,
+    actual: &Parameter,
+) -> Option<&'a Expected> {
+    if let Some(param) = params.get(index).filter(|p| !p.keyword) {
+        return Some(param);
+    }
+    params
+        .iter()
+        .find(|p| p.keyword && p.name.as_ref() == Some(&actual.name))
 }

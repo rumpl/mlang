@@ -62,6 +62,8 @@ pub struct Symbol {
     pub receiver: Option<String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub associated_types: std::collections::BTreeMap<String, String>,
+    #[serde(skip)]
+    pub overload: bool,
     pub modifiers: Modifiers,
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

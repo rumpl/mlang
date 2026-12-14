@@ -122,7 +122,8 @@ pub(crate) fn compile(
             awaitables: Map::new(),
             option_owners: BTreeSet::new(),
             options: Map::new(),
-            positional: Map::new(),
+            expanded_options: Map::new(),
+            keyword_records: Map::new(),
             bindings,
             rules: &mut rules,
         };
@@ -143,7 +144,9 @@ struct Compiler<'a> {
     awaitables: Map<String>,
     option_owners: BTreeSet<String>,
     options: Map<options::Options>,
-    positional: Map<Vec<Argument>>,
+    expanded_options: Map<Vec<Argument>>,
+    // Inferred keyword records and whether a separate value use requires the class.
+    keyword_records: Map<bool>,
     bindings: &'a mut options::Bindings,
     rules: &'a mut Vec<Definition>,
 }
@@ -273,6 +276,7 @@ impl<'a> Compiler<'a> {
                 );
             }
         }
+        self.infer_keyword_records(&expanded)?;
         for key in self.profile.options.keys() {
             ensure!(
                 self.options.contains_key(key),
@@ -286,10 +290,13 @@ impl<'a> Compiler<'a> {
                 Decl::Enum(_) => Kind::Enum,
                 _ => continue,
             };
-            if self.positional.contains_key(&d.name) {
+            if self.expanded_options.contains_key(&d.name)
+                && self.keyword_records.get(&d.name) != Some(&true)
+            {
                 continue;
             }
-            let is_options = self.options.contains_key(&d.name);
+            let is_options =
+                self.options.contains_key(&d.name) && !self.keyword_records.contains_key(&d.name);
             if is_options {
                 self.option_fields(&d.name, &expanded[&d.name])
                     .with_context(|| d.location.clone())?;
@@ -420,7 +427,7 @@ impl<'a> Compiler<'a> {
                 .iter()
                 .map(|a| self.ty(a, generics, true))
                 .collect::<Result<Vec<_>>>()?;
-            if self.lang == Language::Go && !base.starts_with('$') {
+            if matches!(self.lang, Language::Go | Language::Python) && !base.starts_with('$') {
                 format!("{base}[{}]", args.join(", "))
             } else {
                 format!("{base}<{}>", args.join(", "))
@@ -451,7 +458,8 @@ impl<'a> Compiler<'a> {
             },
             &item.location,
         );
-        rule.owner = owner.map(|o| exact(&self.name(o)));
+        rule.required_owner = owner.map(|o| self.name(o));
+        rule.owner = rule.required_owner.as_deref().map(exact);
         match &item.member {
             Member::Spread(_) => unreachable!(),
             Member::Field(ty) => {

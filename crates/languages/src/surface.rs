@@ -24,7 +24,7 @@ fn type_arguments(node: Node<'_>, r: &Reader<'_>) -> Vec<String> {
 
 // Substitute complete type variables rather than rewriting substrings, property
 // names or string literals. A method's own generic parameters shadow the class.
-fn specialize(member: &mut Symbol, bindings: &BTreeMap<String, String>) {
+pub(super) fn specialize(member: &mut Symbol, bindings: &BTreeMap<String, String>) {
     for ty in member
         .returns
         .iter_mut()
@@ -59,6 +59,7 @@ struct Module {
 pub struct Project {
     pub(super) rust: BTreeMap<String, rust_surface::File>,
     pub(super) enums: enums::Index,
+    pub(super) python: python_surface::Index,
     files: Vec<Source>,
     modules: BTreeMap<String, Module>,
 }
@@ -418,6 +419,7 @@ impl Project {
     pub fn finish(mut self, root: Option<&Path>, explicit: &[String]) -> Result<Vec<Source>> {
         rust_surface::resolve(&mut self.files, &self.rust);
         self.enums.resolve_go(&mut self.files);
+        self.python.resolve(&mut self.files);
         if self.modules.is_empty() {
             return Ok(self.files);
         }

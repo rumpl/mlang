@@ -211,7 +211,11 @@ impl Policy {
                                 .and_then(|v| v.get(i))
                                 .and_then(Pattern::semantic),
                         );
-                        list.extend(c.signature.as_ref().and_then(|s| s.semantic(i)));
+                        list.extend(
+                            c.signature
+                                .as_ref()
+                                .and_then(|s| s.parameter_semantic(i, &symbol.parameters[i])),
+                        );
                     }
                     for (key, pattern) in &c.rust.associated {
                         hints

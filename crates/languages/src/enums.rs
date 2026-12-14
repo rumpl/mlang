@@ -33,7 +33,7 @@ fn literal(s: &str) -> Option<String> {
     }
     s.parse::<i64>().ok().map(|v| v.to_string())
 }
-fn append(values: &mut EnumValues, s: &str) {
+pub(super) fn append(values: &mut EnumValues, s: &str) {
     if let Some(v) = literal(s) {
         values.values.insert(v);
     } else {
@@ -219,37 +219,7 @@ fn python(r: &mut Reader<'_>, node: Node<'_>) {
         node
     };
     let mut values = EnumValues::default();
-    if n.kind() == "class_definition" {
-        let Some(bases) = field(n, "superclasses") else {
-            return;
-        };
-        if !children(bases).iter().any(|b| {
-            matches!(
-                r.text(*b).rsplit('.').next(),
-                Some("Enum" | "StrEnum" | "IntEnum")
-            )
-        }) {
-            return;
-        }
-        if let Some(body) = field(n, "body") {
-            for statement in children(body) {
-                if let Some(a) = statement
-                    .named_child(0)
-                    .filter(|a| a.kind() == "assignment")
-                    && let Some(v) = field(a, "right")
-                {
-                    append(&mut values, r.text(v));
-                }
-            }
-        }
-        if let Some(s) = r
-            .symbols
-            .iter_mut()
-            .find(|s| s.kind == Kind::Type && s.line == n.start_position().row + 1)
-        {
-            s.enum_values = Some(values);
-        }
-    } else if matches!(n.kind(), "assignment" | "type_alias_statement")
+    if matches!(n.kind(), "assignment" | "type_alias_statement")
         && let (Some(name), Some(value)) = (field(n, "left"), field(n, "right"))
     {
         let mut sub = value;

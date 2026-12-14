@@ -32,6 +32,9 @@ struct Definition {
     id: String,
     #[serde(skip)]
     contract_member: Option<String>,
+    // Only generated member rules have a corresponding required type rule.
+    #[serde(skip)]
+    required_owner: Option<String>,
     #[serde(skip)]
     allow_inferred_getter: bool,
     #[serde(skip)]
@@ -89,6 +92,7 @@ impl Definition {
     fn required(id: String, kind: Kind, language: Language, message: String) -> Self {
         Self {
             contract_member: Some(id.clone()),
+            required_owner: None,
             allow_inferred_getter: false,
             sync_void: false,
             variadic_before_options: None,
@@ -490,6 +494,19 @@ impl Contract {
                     })
             })
     }
+    fn mismatch(&self, s: &Symbol) -> Option<String> {
+        if let Some(reason) = self
+            .signature
+            .as_ref()
+            .and_then(|sig| sig.mismatch(&s.parameters))
+        {
+            return Some(format!("{}: {reason}", s.name));
+        }
+        (!self.accepts(s)).then(|| {
+            self.type_error(s)
+                .map_or_else(|| s.name.clone(), |reason| format!("{}: {reason}", s.name))
+        })
+    }
     fn accepts(&self, s: &Symbol) -> bool {
         let d = &self.def;
         let m = &s.modifiers;
@@ -582,6 +599,7 @@ impl Rule for Contract {
             if !self.in_scope(file) {
                 continue;
             }
+            let mut overloads = HashSet::new();
             for s in file.symbols.iter().filter(|s| self.selects(s)) {
                 seen.insert(file.language);
                 let mut report = |what: String| {
@@ -594,19 +612,24 @@ impl Rule for Contract {
                         message: format!("{what}: {}", self.def.message),
                     })
                 };
-                if let Some(reason) = self
-                    .signature
-                    .as_ref()
-                    .and_then(|sig| sig.mismatch(&s.parameters))
-                {
-                    report(format!("{}: {reason}", s.name));
-                } else if !self.accepts(s) {
-                    report(
-                        self.type_error(s).map_or_else(
-                            || s.name.clone(),
-                            |reason| format!("{}: {reason}", s.name),
-                        ),
-                    );
+                if s.overload && self.def.require && self.def.select.is_some() {
+                    if !overloads.insert((&s.owner, &s.name)) {
+                        continue;
+                    }
+                    let variants = file.symbols.iter().filter(|v| {
+                        v.overload && v.owner == s.owner && v.name == s.name && self.selects(v)
+                    });
+                    if let Some(reasons) = variants
+                        .map(|v| self.mismatch(v))
+                        .collect::<Option<BTreeSet<_>>>()
+                    {
+                        report(format!(
+                            "no matching overload: {}",
+                            reasons.into_iter().collect::<Vec<_>>().join("; ")
+                        ));
+                    }
+                } else if let Some(reason) = self.mismatch(s) {
+                    report(reason);
                 }
                 if let Some(glob) = &self.forbid_type_path {
                     for path in &s.referenced_paths {
@@ -635,6 +658,15 @@ impl Rule for Contract {
         }
         if self.def.require {
             for &language in languages.difference(&seen) {
+                if let Some(owner) = &self.def.required_owner
+                    && !sources
+                        .iter()
+                        .filter(|f| f.language == language)
+                        .flat_map(|f| &f.symbols)
+                        .any(|s| s.public && s.kind == Kind::Type && &s.name == owner)
+                {
+                    continue;
+                }
                 findings.push(Diagnostic {
                     path: self.def.path.clone().unwrap_or_else(|| ".".into()),
                     language,

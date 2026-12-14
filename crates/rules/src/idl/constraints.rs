@@ -92,6 +92,14 @@ impl Compiler<'_> {
                     &format!("Expected {owner}.{spelling}: {}", field.ty),
                 );
                 rule.require = true;
+                if self.rules.iter().any(|r| {
+                    r.language == Some(self.lang)
+                        && r.require
+                        && r.kind == Kind::Type
+                        && r.select.as_ref() == Some(&exact(owner))
+                }) {
+                    rule.required_owner = Some(owner.clone());
+                }
                 rule.owner = Some(exact(owner));
                 rule.select = Some(exact(&spelling));
                 rule.optional = Some(field.optional);

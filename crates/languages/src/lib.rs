@@ -1,6 +1,7 @@
 mod enums;
 mod go;
 mod python;
+mod python_surface;
 mod rust;
 mod rust_surface;
 mod surface;
@@ -70,6 +71,9 @@ fn parse_module(
         }
     }
     project.enums.record(language, &path, root, &mut reader);
+    if language == Language::Python {
+        project.python.record(&path, root, &mut reader);
+    }
     if language == Language::Rust {
         project
             .rust
@@ -140,6 +144,7 @@ impl Reader<'_> {
             field_type: None,
             referenced_paths: Vec::new(),
             modifiers: Default::default(),
+            overload: false,
             public,
             parameters: vec![],
             returns: None,
