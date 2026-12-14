@@ -1,0 +1,63 @@
+[types.text]
+go = "string"
+typescript = "string"
+rust = "String"
+python = "str"
+
+[representations.resource_client]
+parameters = ["T"]
+go = "*{T}"
+typescript = "{T}"
+rust = "{T}"
+python = "{T}"
+
+[representations.handle]
+parameters = ["T"]
+go = "*{T}"
+typescript = "{T}"
+rust = "{T}"
+python = "{T}"
+
+[representations.result]
+parameters = ["T"]
+go = "({T}, error)"
+typescript = "Promise<{T}>"
+rust = "Result<{T}>"
+python = "{T}"
+
+[representations.operation]
+parameters = ["T"]
+go = "*Operation[{T}]"
+typescript = "SandboxOperation<{T}>"
+rust = "Operation<{T}>"
+python = "Operation[{T}]"
+
+[representations.page]
+parameters = ["T"]
+go = "Page[{T}]"
+typescript = "Page<{T}>"
+rust = "Page<{T}>"
+python = "Page[{T}]"
+
+[representations.optional]
+parameters = ["T"]
+go = "*{T}"
+typescript = "{T} | undefined"
+rust = "Option<{T}>"
+python = "{T} | None"
+
+[representations.map]
+parameters = ["K", "V"]
+go = "map[{K}]{V}"
+typescript = "Record<{K}, {V}>"
+rust = "BTreeMap<{K}, {V}>"
+python = "dict[{K}, {V}]"
+
+[types.sandbox]
+expression = "$result<$handle<Sandbox>>"
+
+[types.creation_operation]
+expression = "$result<$operation<$handle<Sandbox>>>"
+
+[types.create_request]
+expression = "$sandbox"

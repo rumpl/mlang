@@ -1,0 +1,15 @@
+[package]
+name = "mlang-languages"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+regex = "1"
+serde_json = "1"
+anyhow.workspace = true
+mlang-core.workspace = true
+tree-sitter = "0.26"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-go = "0.25"
+tree-sitter-typescript = "0.23"

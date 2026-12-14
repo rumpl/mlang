@@ -1,0 +1,64 @@
+[casing]
+go = 'PascalCase'
+typescript = 'camelCase'
+rust = 'snake_case'
+python = 'snake_case'
+
+[types.text]
+go = 'string'
+typescript = 'string'
+rust = 'String'
+python = 'str'
+
+[types.labels]
+go = 'map[string]string'
+typescript = 'Record<string, string>'
+rust = 'Labels'
+python = 'dict[str, str]'
+
+[parameters.pair]
+go = [{name='key', type='$text'}, {name='value', type='$text'}]
+
+[adapters.options]
+kind = 'go_option'
+prefix = 'With'
+returns = 'CreateOption'
+
+[adapters.fields]
+kind = 'typescript_field'
+
+[adapters.builders]
+kind = 'rust_setter'
+receiver = 'self'
+returns = 'Self'
+
+[adapters.keywords]
+kind = 'python_keyword'
+
+[[capability]]
+id = 'sandbox.create'
+[capability.inputs]
+display_name = {type='$text', optional=true}
+labels = {type='$labels', optional=true}
+
+[capability.bindings.options]
+overrides.labels = {name='WithLabel', signature='$pair'}
+
+[capability.bindings.fields]
+owners = ['CreateSandboxOptions']
+
+[capability.bindings.builders]
+owners = ['CreateSandboxRequest', 'BeginCreateSandboxRequest']
+
+[capability.bindings.keywords]
+owners = ['SandboxesClient']
+operation = 'create'
+
+[[rule]]
+id = 'sandbox.status'
+kind = 'enum'
+select = '^SandboxStatus$'
+public = true
+require = true
+required_values = ['starting', 'running', 'stopped']
+message = 'Use the API status vocabulary.'

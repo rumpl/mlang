@@ -1,0 +1,78 @@
+extends = ["types.toml"]
+
+[types.create_request]
+rust = "CreateSandboxRequest"
+
+[casing]
+go = "PascalCase"
+typescript = "camelCase"
+rust = "snake_case"
+python = "snake_case"
+
+[[rule]]
+id = "sdk.client"
+kind = "field"
+owner = '^Client$'
+canonical_name = "sandboxes"
+public = true
+require = true
+type = "$resource_client<SandboxesClient>"
+
+[[rule]]
+id = "sdk.list"
+kind = "function"
+canonical_name = "list_sandboxes"
+public = true
+require = true
+parameter_types = ["$optional<$text>"]
+returns = "$result<$page<$handle<Sandbox>>>"
+message = "Return a page of sandbox handles."
+
+[[rule]]
+id = "sdk.create"
+kind = "function"
+canonical_name = "create"
+public = true
+require = true
+signature = [{ name = "labels", type = "$map<$text, $text>" }]
+returns = "$create_request"
+
+[[rule]]
+id = "sdk.begin"
+kind = "function"
+canonical_name = "begin_create"
+public = true
+require = true
+returns = "$creation_operation"
+
+[[rule]]
+id = "rust.create-output"
+kind = "implementation"
+owner = '^CreateSandboxRequest$'
+trait = "IntoFuture"
+require = true
+[rule.associated_types]
+Output = "$result<$handle<Sandbox>>"
+
+[adapters.options]
+kind = "go_option"
+prefix = "With"
+returns = "$handle<CreateOption>"
+
+[adapters.fields]
+kind = "typescript_field"
+
+[adapters.setter]
+kind = "rust_setter"
+
+[adapters.keywords]
+kind = "python_keyword"
+
+[[capability]]
+id = "sdk.labels"
+inputs.labels = {type = "$map<$text, $text>"}
+bindings.options = {}
+bindings.fields.owners = ["CreateOptions"]
+bindings.setter.owners = ["CreateSandboxRequest"]
+bindings.setter.overrides.labels.signature = [{type = "$map<$text, $text>"}]
+bindings.keywords.operation = "create"

@@ -1,0 +1,11 @@
+[types.resource_id]
+go = "string"
+typescript = "string"
+rust = "&str"
+python = "str"
+
+[types.sandbox]
+go = "(*Sandbox, error)"
+typescript = "Promise<Sandbox>"
+rust = "Result<Sandbox>"
+python = "Sandbox"

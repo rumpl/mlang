@@ -1,0 +1,5 @@
+extends = ["mlang.toml"]
+
+[compare.allow_missing]
+go = ["type:create_options", "field:create_options.labels"]
+typescript = ["function:with_labels"]

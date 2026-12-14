@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.dependencies]
+mlang-core = { path = "crates/core" }
+mlang-languages = { path = "crates/languages" }
+mlang-rules = { path = "crates/rules" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }

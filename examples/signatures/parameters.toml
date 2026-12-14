@@ -1,0 +1,17 @@
+[parameters.context]
+go = [{ name = "ctx", type = "context.Context" }]
+typescript = []
+rust = []
+python = []
+
+[parameters.request_options]
+go = []
+typescript = [{ name = "options", type = "RequestOptions", optional = true }]
+rust = []
+python = []
+
+[parameters.create_options]
+go = [{ name = "opts", type = "CreateOption", variadic = true }]
+typescript = [{ type = "CreateSandboxOptions", optional = true }]
+rust = [{ name = "spec", type = "SandboxSpec" }]
+python = [{ name = "spec", type = "SandboxSpec" }]

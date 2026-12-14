@@ -1,0 +1,57 @@
+[[rule]]
+id = "public-types"
+kind = "type"
+public = true
+name = '^[A-Z][A-Za-z0-9]*$'
+message = "Use PascalCase for public types."
+
+[[rule]]
+id = "client-entry-point"
+kind = "type"
+public = true
+select = '^Client$'
+require = true
+message = "Expose a public Client type."
+
+[[rule]]
+id = "client-methods"
+kind = "method"
+owner = '^Client$'
+public = true
+forbid = '(?i)^(do|execute)_?(request|call)$'
+message = "Name the operation after the resource, not the transport."
+
+[[rule]]
+id = "go-reader"
+language = "go"
+kind = "method"
+owner = '^Stream$'
+select = '^Read$'
+require = true
+parameter_types = ['^\[\]byte$']
+returns = '^\(int,\s*error\)$'
+message = "Match io.Reader: Read(p []byte) (int, error)."
+
+[[rule]]
+id = "python-transport"
+language = "python"
+path = '**/transport.py'
+kind = "import"
+name = '^(http|urllib|ssl|typing)(\.|$)'
+message = "Use only http, urllib, ssl or typing in the transport."
+
+[[rule]]
+id = "rust-methods"
+language = "rust"
+kind = "method"
+public = true
+name = '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+message = "Use snake_case for public methods."
+
+[[rule]]
+id = "ts-methods"
+language = "typescript"
+kind = "method"
+public = true
+name = '^[a-z][A-Za-z0-9]*$'
+message = "Use lowerCamelCase for public methods."

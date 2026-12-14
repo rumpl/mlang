@@ -1,0 +1,27 @@
+extends = ["types.toml", "parameters.toml"]
+
+[casing]
+go = "PascalCase"
+typescript = "camelCase"
+rust = "snake_case"
+python = "snake_case"
+
+[[rule]]
+id = "sdk.lookup-id"
+kind = "method"
+owner = '^SandboxesClient$'
+canonical_name = "get"
+public = true
+require = true
+signature = ["$context", { name = "id", type = "$resource_id" }, "$request_options"]
+returns = "$sandbox"
+
+[[rule]]
+id = "sdk.create"
+kind = "method"
+owner = '^SandboxesClient$'
+canonical_name = "create"
+public = true
+require = true
+signature = ["$context", "$create_options"]
+returns = "$sandbox"

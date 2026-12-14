@@ -1,0 +1,35 @@
+[types.sandbox_result]
+rust = "Result<Sandbox>"
+
+[[rule]]
+id = "request.awaitable"
+kind = "type"
+path = "lib.rs"
+select = '^CreateSandboxRequest$'
+public = true
+require = true
+implements = ["IntoFuture"]
+message = "Implement IntoFuture on CreateSandboxRequest."
+
+[[rule]]
+id = "request.output"
+kind = "implementation"
+owner = '^CreateSandboxRequest$'
+trait = '^IntoFuture$'
+require = true
+message = "Awaiting the request must yield Result<Sandbox>."
+
+[rule.associated_types]
+Output = "$sandbox_result"
+IntoFuture = '^Ready<Self::Output>$'
+
+[[rule]]
+id = "request.consume"
+kind = "method"
+owner = '^CreateSandboxRequest$'
+trait = 'IntoFuture'
+select = '^into_future$'
+require = true
+receiver = "self"
+signature = []
+message = "Consume the request without extra arguments."
