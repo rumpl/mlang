@@ -730,6 +730,73 @@ typescript='number'
 }
 
 #[test]
+fn argv_uses_native_command_arguments() {
+    let fixture = Fixture::new(
+        "fn run(name: Text, args: Argv)",
+        r#"extends=['builtin:go','builtin:typescript','builtin:rust']
+[profiles.python]
+[types.text]
+python='str'
+"#,
+    );
+    let policy = load(&fixture.path()).unwrap();
+    for (lang, code, from, to) in [
+        (
+            Language::Go,
+            "package api\nfunc Run(name string, args ...string) {}\n",
+            "...string",
+            "[]string",
+        ),
+        (
+            Language::Typescript,
+            "export function run(name: string, args: readonly string[] = []): void {}",
+            " = []",
+            "",
+        ),
+        (
+            Language::Typescript,
+            "export function run(name: string, args?: readonly string[]): void {}",
+            "readonly ",
+            "",
+        ),
+        (
+            Language::Python,
+            "def run(name: str, *args: str) -> None: ...\n",
+            "*args",
+            "args",
+        ),
+        (
+            Language::Rust,
+            "pub fn run(name: String, args: &[&str]) {}",
+            "&[&str]",
+            "&[String]",
+        ),
+    ] {
+        let lint = |src: &str| {
+            policy
+                .linter
+                .lint(&[parse("api".into(), lang, src).unwrap()])
+        };
+        let hits = lint(code);
+        assert!(hits.is_empty(), "{lang:?}: {hits:?}");
+        assert_eq!(lint(&code.replace(from, to)).len(), 1, "{lang:?}");
+    }
+}
+
+#[test]
+fn argv_is_a_plain_final_parameter() {
+    for bad in [
+        "args: Argv?",
+        "...args: Argv",
+        "args: Argv<Text>",
+        "args: Argv, extra: Text",
+    ] {
+        let f = Fixture::new(&format!("fn run({bad})"), "extends=['builtin:go']");
+        assert!(load(&f.path()).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn typescript_rest_uses_the_declared_element_type() {
     let f = Fixture::new(
         "extern type Text type Store { fn add(...args: Text) -> Text }",

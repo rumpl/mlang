@@ -97,6 +97,34 @@ impl<'a> Compiler<'a> {
         Ok(style)
     }
 
+    // Argv describes a command argument vector, not a general-purpose variadic.
+    fn argv(&self, name: Option<String>) -> Result<Argument> {
+        use mlang_core::Language;
+        let text = super::Ty {
+            name: "Text".into(),
+            args: vec![],
+            optional: false,
+        };
+        let (ty, optional, variadic) = match self.lang {
+            Language::Go | Language::Python => (self.ty(&text, &[], false)?, false, true),
+            Language::Typescript => {
+                let list = super::Ty {
+                    name: "List".into(),
+                    args: vec![text],
+                    optional: false,
+                };
+                (self.ty(&list, &[], false)?, true, false)
+            }
+            Language::Rust => ("&[&str]".into(), false, false),
+        };
+        Ok(Argument::argument(
+            name,
+            self.binding(ty)?,
+            optional,
+            variadic,
+        ))
+    }
+
     fn arguments(
         &mut self,
         params: &[Param],
@@ -126,6 +154,17 @@ impl<'a> Compiler<'a> {
                         _ => self.vocab.spelling(self.lang, &p.name),
                     })
             });
+            if p.ty.name == "Argv" {
+                ensure!(
+                    index + 1 == params.len()
+                        && !p.variadic
+                        && !p.ty.optional
+                        && p.ty.args.is_empty(),
+                    "Argv must be a plain final parameter"
+                );
+                args.push(self.argv(name)?);
+                continue;
+            }
             if self.is_options_argument(p) {
                 args.extend(self.options_argument(p, name, style.cancellable)?);
                 continue;

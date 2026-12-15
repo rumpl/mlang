@@ -165,6 +165,8 @@ For Python, set `options_strategy = "keywords"` under `[profiles.python]` and `p
 
 With Python's `keywords` strategy, `options: ListOptions?` also expands an ordinary, non-generic record ending in `Options` into keywords. A following `pageCursor` remains a separate `page_cursor` parameter. The record class is required only if the contract also uses it as a value. Other profiles still check the declared record.
 
+Use `fn commandToken(name: Text, args: Argv)` for a command argument vector. `Argv` is a final parameter, without `?` or `...`. It maps to `args ...string` in Go, `args?: readonly string[]` in TypeScript, `*args: str` in Python and `args: &[&str]` in Rust. Use `...args: Text` for ordinary rest arguments.
+
 ### Calls with explicit options and cursors
 
 `@cancellable async fn listPage(options: ListOptions?, pageCursor: Cursor?) -> Result<Page<Item>>` keeps argument order and optionality in the contract. A parameter named `options` or `opts` with a type ending in `Options` carries cancellation instead of adding fallback options. Use an annotation's `options_parameter` to select another name. A profile can set `argument_names.pageCursor = "cursor"`, `parameter_types.Cursor = "Option<&str>"` and `borrow_before.options = "Cursor"` to borrow filters only when followed by a cursor. `rest_array = "$list<{T}>"` converts a final variadic into an array, omittable in TypeScript. Go semantic return checks accept named results without changing the raw source spelling used in inventory and regex checks.
