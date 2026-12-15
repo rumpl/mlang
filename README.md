@@ -48,7 +48,7 @@ Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contrac
 - `type Name<T> { field: T fn lookup(key: Text) -> T }` requires public declarations; arguments are ordered. `fn` may also appear at file scope. `fn f()` requires zero parameters and a synchronous void return (no result in Go, `void` in TypeScript, implicit or explicit `()` in Rust, implicit or explicit `None` in Python). Async calls use the profile's `void` convention. `-> _` leaves the result open. `fn f(*)` checks presence without constraining arguments, async modifiers or an omitted result. `field: _` requires an instance field without constraining its annotation.
 - `template Name<T> { ... }` declares a structural fragment. `...Name<Book>` expands members and type annotations, not an inheritance requirement. Imports are deduplicated; cycles, conflicting members, unknown references and wrong generic arities fail compilation when expanded. `extend Name { ... }` adds members to a declared type, for example from a profile extension.
 - `enum State { Ready = "ready" Pending = "in_progress" }` requires the serialized strings. A bare variant is its own exact wire value. Additional variants are allowed.
-- `type Size { @constant small: Size }` requires a named preset, not a serialized value. With the built-in profiles, Go requires a typed `SizeSmall` constant (including repeated `iota` declarations) and TypeScript requires `static readonly small: Size`, also inferred from `new Size(...)`. Python checks an annotated `SMALL` field.
+- `type Size { @constant small: Size }` requires a named preset, not a serialized value. With the built-in profiles, Go requires a typed `SizeSmall` constant (including repeated `iota` declarations) and TypeScript requires `static readonly small: Size`, also inferred from `new Size(...)`. Python accepts `SMALL` as an enum member or an annotated class field.
 - `extern type Key` uses `$key` from the semantic vocabulary by default. A custom `extern type Pair<A,B>` maps to `$pair<...>`. `profiles.LANGUAGE.types` overrides these names with source spellings or semantic references. `field: T?` uses `optional` for a type wrapper or `optional_fields` to verify the field marker. `fn f(p: T?)` checks parameter optionality; `...args: T` checks variadic arguments. Use `//` comments and optional commas or semicolons between members. Identifiers are ASCII; quoted literals are single-line strings without escape processing.
 
 - In a shared contract, `type Id = Text` gives a semantic name to a type without requiring a public `Id` declaration. Use `type PortNumber = Int { rust: "u16" }` for an exception or `type Labels = Map<Text, Text>` for a composed type. When there is no common representation, declare the native spellings directly: `extern type Transport { go: "*http.Client" typescript: "typeof fetch" }`.
@@ -61,13 +61,13 @@ Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contrac
 
 ### Profiles and annotations
 
-`extends = ["builtin:go", "builtin:typescript", "builtin:rust"]` loads the selected language defaults before project settings. The [standard types](crates/rules/src/idl/prelude.mlang) need no imports or `extern` declarations. They work in signatures, fields, aliases and extensions. A local declaration takes precedence. Custom profiles must supply the mappings they use.
+`extends = ["builtin:go", "builtin:typescript", "builtin:rust", "builtin:python"]` loads the selected language defaults before project settings. The [standard types](crates/rules/src/idl/prelude.mlang) need no imports or `extern` declarations. They work in signatures, fields, aliases and extensions. A local declaration takes precedence. Custom profiles must supply the mappings they use.
 
 - Scalars: `Text`, `Bool`, `Int`, `Int64`, `Uint64`, `Bytes`, `Unit`, `Duration`, `Timestamp`.
 - Containers: `List<T>`, `Map<K, V>`, `Optional<T>`, `Nullable<T>`, `Ref<T>`, `Stream<T>`.
 - I/O: `Reader`, `Writer`, `WriteCloser`. Go distinguishes `io.Writer` from `io.WriteCloser`; both map to `Writable` in TypeScript.
 
-See the [Go](crates/rules/src/go.toml), [TypeScript](crates/rules/src/typescript.toml) and [Rust](crates/rules/src/rust.toml) profiles for exact spellings.
+See the [Go](crates/rules/src/go.toml), [Python](crates/rules/src/python.toml), [TypeScript](crates/rules/src/typescript.toml) and [Rust](crates/rules/src/rust.toml) profiles for exact spellings.
 
 `extends = ["builtin:typescript"]` opts into the [bundled TypeScript SDK profile](crates/rules/src/typescript.toml). It provides camelCase names, promises, cancellation via optional request options, readonly lists, millisecond suffixes, and standard Symbol hooks. Override only the differences under `[profiles.typescript]`. Explicit settings take precedence, including `false` and empty arrays. Named entries such as `names`, `annotations` and `option_fields` merge by key. Profiles without a built-in base retain their replacement semantics.
 
@@ -80,7 +80,7 @@ async fn wait() -> Result<Exit>
 ```
 
 - `Result<T>` on a return applies `result` (or `void` for `Result<Void>`). Omit those mappings for languages that throw exceptions. `Void` means no successful value.
-- `async fn` applies `async_result` or `async_void` **after** the result mapping. It controls the async suffix and, with `async_keyword = true`, requires an async declaration except for checked awaitable factories. It does not imply cancellation or failure.
+- `async fn` applies `async_result` or `async_void` **after** the result mapping. It controls the async suffix and, with `async_keyword = true`, requires an async declaration except for checked awaitable factories. Set `async_keyword = false` to require a synchronous declaration instead. Omitting the setting leaves the modifier unchecked for `async fn`. It does not imply cancellation or failure.
 - `@cancellable` applies the language profile's cancellation inputs, including on synchronous methods returning lazy streams. Go requires `ctx context.Context` first. TypeScript checks `signal?: AbortSignal` on the options object.
 
 These checks make no claims about blocking, completion timing or runtime cancellation. To migrate old `async fn` declarations that used all three conventions, add `@cancellable` and wrap the successful return in `Result<…>`. Profiles using a promise wrapper should move it from `result` to `async_result` and `void` to `async_void`.
@@ -161,7 +161,19 @@ Rust takes no options parameter and checks `display_name` returning `Self` on **
 
 `profiles.LANGUAGE.options.NAME.fields.INPUT` may override the concrete `name`, `type`, object `owner`, function `returns`, or setter `signature`. For an exceptional Go signature, `declaration = "withPlatform"` binds the capability to a checked function declaration in a `.mlang` extension. `types` in one options strategy overrides field type spellings locally. Declared options use the capability engine; legacy `[[capability]]` policies are still supported.
 
-For Python, set `options_strategy = "keywords"` under `[profiles.python]` and `python = "snake_case"` under `[casing]`. A final `@options` parameter expands into named, keyword-capable parameters. Fields may appear in any order after the ordinary arguments. `displayName: Text?` expects `display_name: str` with a default; `?` does not imply a nullable annotation. Positional-only parameters and `**kwargs` cannot satisfy a named option. The full signature is still checked, including extra parameters. To check constructor options, use `names.init = "__init__"` and declare `extend Client { fn init(options: ClientOptions?) }` in the Python extension.
+`builtin:python` uses snake_case, properties for `@accessor`, `__version__` for `const version` and keyword options. A final `@options` parameter expands into named, keyword-capable parameters. Fields may appear in any order after the ordinary arguments. `displayName: Text?` expects `display_name: str` with a default; `?` does not imply a nullable annotation. Positional-only parameters and `**kwargs` cannot satisfy a named option. The full signature is still checked, including extra parameters. To check constructor options, declare `extend Client { fn init(options: ClientOptions?) }` in the Python extension.
+
+The default Python surface uses `def` and `Iterator[T]`. For an asyncio surface, use a separate scan with:
+
+```toml
+extends = ["builtin:python"]
+
+[profiles.python]
+async_keyword = true
+
+[representations.stream]
+python = "AsyncIterator[{T}]"
+```
 
 With Python's `keywords` strategy, `options: ListOptions?` also expands an ordinary, non-generic record ending in `Options` into keywords. A following `pageCursor` remains a separate `page_cursor` parameter. The record class is required only if the contract also uses it as a value. Other profiles still check the declared record.
 

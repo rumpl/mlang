@@ -273,6 +273,24 @@ impl Index {
                 );
             }
             file.symbols.extend(inherited);
+            // Enum members are instances of their enclosing enum, not of the
+            // primitive type of their assigned value. Resolve after inheritance.
+            let enums: BTreeSet<_> = file
+                .symbols
+                .iter()
+                .filter(|s| s.kind == Kind::Type && s.enum_values.is_some())
+                .map(|s| s.name.clone())
+                .collect();
+            for field in &mut file.symbols {
+                if field.kind == Kind::Field
+                    && field.field_type.is_none()
+                    && !field.modifiers.getter
+                    && let Some(owner) = &field.owner
+                    && enums.contains(owner)
+                {
+                    field.field_type = Some(owner.clone());
+                }
+            }
         }
     }
 }

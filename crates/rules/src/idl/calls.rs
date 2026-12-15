@@ -382,8 +382,8 @@ impl<'a> Compiler<'a> {
         if params.is_some() {
             if !is_async {
                 rule.is_async = Some(false);
-            } else if self.profile.async_keyword {
-                rule.is_async = Some(true);
+            } else {
+                rule.is_async = self.profile.async_keyword;
             }
         }
         // First lower the fallible result, then wrap the invocation. Neither

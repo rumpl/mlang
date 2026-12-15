@@ -144,6 +144,7 @@ impl Loader {
                 self.builtins.insert(match name {
                     "typescript" => Language::Typescript,
                     "go" => Language::Go,
+                    "python" => Language::Python,
                     "rust" => Language::Rust,
                     _ => anyhow::bail!("unknown built-in profile {name}"),
                 });
@@ -244,6 +245,7 @@ fn load_inner(path: Option<&Path>, analysis: bool) -> Result<Policy> {
     for (lang, source) in [
         (Language::Typescript, include_str!("typescript.toml")),
         (Language::Go, include_str!("go.toml")),
+        (Language::Python, include_str!("python.toml")),
         (Language::Rust, include_str!("rust.toml")),
     ] {
         if loader.builtins.contains(&lang) {

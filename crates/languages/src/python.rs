@@ -21,6 +21,24 @@ impl Reader<'_> {
                 }
                 return;
             }
+            "expression_statement" if owner.is_none() => {
+                // __version__ is public Python package metadata despite its leading underscores.
+                if let Some(a) = n.named_child(0).filter(|a| a.kind() == "assignment")
+                    && let Some(id) = field(a, "left").filter(|i| self.text(*i) == "__version__")
+                {
+                    let mut version = self.symbol(Kind::Constant, id, true);
+                    version.field_type =
+                        field(a, "type")
+                            .map(|t| self.text(t).to_owned())
+                            .or_else(|| {
+                                field(a, "right")
+                                    .filter(|v| v.kind() == "string")
+                                    .map(|_| "str".into())
+                            });
+                    self.symbols.push(version);
+                }
+                return;
+            }
             "expression_statement" if owner.is_some() => {
                 if let Some(a) = n.named_child(0).filter(|a| a.kind() == "assignment")
                     && let Some(id) = field(a, "left").filter(|i| i.kind() == "identifier")

@@ -1,0 +1,48 @@
+[casing]
+python = "snake_case"
+
+[profiles.python]
+options_strategy = "keywords"
+optional = "$optional<{T}>"
+annotations.accessor = { property = true }
+names.init = "__init__"
+names."const.version" = "__version__"
+async_keyword = false
+
+[types]
+text = { python = "str" }
+bool = { python = "bool" }
+int = { python = "int" }
+int64 = { python = "int" }
+uint64 = { python = "int" }
+bytes = { python = "bytes" }
+unit = { python = "None" }
+duration = { python = "timedelta" }
+timestamp = { python = "datetime" }
+reader = { python = "BinaryIO" }
+writer = { python = "BinaryIO" }
+write_closer = { python = "BinaryIO" }
+
+[representations.ref]
+parameters = ["T"]
+python = "{T}"
+
+[representations.optional]
+parameters = ["T"]
+python = "{T} | None"
+
+[representations.nullable]
+parameters = ["T"]
+python = "{T} | None"
+
+[representations.list]
+parameters = ["T"]
+python = "list[{T}]"
+
+[representations.map]
+parameters = ["K", "V"]
+python = "dict[{K}, {V}]"
+
+[representations.stream]
+parameters = ["T"]
+python = "Iterator[{T}]"

@@ -52,7 +52,7 @@ pub(crate) struct Profile {
     void: Option<String>,
     async_result: Option<String>,
     async_void: Option<String>,
-    async_keyword: bool,
+    async_keyword: Option<bool>,
     optional: Option<String>,
     suffix: String,
     accessors: BTreeSet<String>,

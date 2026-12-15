@@ -733,11 +733,7 @@ typescript='number'
 fn argv_uses_native_command_arguments() {
     let fixture = Fixture::new(
         "fn run(name: Text, args: Argv)",
-        r#"extends=['builtin:go','builtin:typescript','builtin:rust']
-[profiles.python]
-[types.text]
-python='str'
-"#,
+        "extends=['builtin:go','builtin:typescript','builtin:rust','builtin:python']",
     );
     let policy = load(&fixture.path()).unwrap();
     for (lang, code, from, to) in [
@@ -1175,25 +1171,70 @@ fn python_keyword_records_still_check_value_uses() {
 }
 
 #[test]
+fn builtin_python_checks_sync_and_async_surfaces() {
+    let contract = r#"
+const version: Text
+type Size { @constant small: Size }
+type Store {
+    @accessor fn displayName() -> Text
+    @cancellable async fn loadItems() -> Result<List<Ref<Size>>>
+    fn events() -> Stream<Bytes>
+    updatedAt: Timestamp?
+}
+"#;
+    let src = r#"
+__version__ = '1.0'
+class Size(StrEnum):
+    SMALL = 'small'
+class Store:
+    updated_at: datetime | None
+    @property
+    def display_name(self) -> str: ...
+    def load_items(self) -> list[Size]: ...
+    def events(self) -> Iterator[bytes]: ...
+"#;
+    for is_async in [false, true] {
+        let mut settings = String::from("extends=['builtin:python']\n");
+        let mut code = src.to_owned();
+        if is_async {
+            settings.push_str("[profiles.python]\nasync_keyword=true\n[representations.stream]\npython='AsyncIterator[{T}]'");
+            code = code
+                .replace("def load_items", "async def load_items")
+                .replace("Iterator[", "AsyncIterator[");
+        }
+        let fixture = Fixture::new(contract, &settings);
+        let p = load(&fixture.path()).unwrap();
+        let lint = |s: &str| {
+            p.linter
+                .lint(&[parse("api.py".into(), Language::Python, s).unwrap()])
+        };
+        let hits = lint(&code);
+        assert!(hits.is_empty(), "{hits:?}");
+        for (from, to) in [
+            ("SMALL =", "TINY ="),
+            ("'1.0'", "42"),
+            ("Iterator[bytes]", "Iterator[str]"),
+            ("datetime | None", "datetime"),
+            if is_async {
+                ("async def load_items", "def load_items")
+            } else {
+                ("def load_items", "async def load_items")
+            },
+        ] {
+            assert_eq!(lint(&code.replace(from, to)).len(), 1, "{from} -> {to}");
+        }
+    }
+}
+
+#[test]
 fn python_options_are_named_parameters_not_a_record() {
     let f = Fixture::new(
         r#"
-extern type Text
-extern type Int
 @options type Config { displayName: Text limit: Int? }
 type Client { fn init(options: Config) fn create(id: Text, options: Config) }
 fn open(options: Config)
 "#,
-        r#"
-[casing]
-python = 'snake_case'
-[types]
-text = {python='str'}
-int = {python='int'}
-[profiles.python]
-options_strategy='keywords'
-names.init='__init__'
-"#,
+        "extends=['builtin:python']",
     );
     let policy = load(&f.path()).unwrap();
     let src = "class Client:\n    def __init__(self, *, display_name: str, limit: int = 1): ...\n    def create(self, id: str, *, limit: int = 1, display_name: str): ...\ndef open(display_name: str, limit: int = 1): ...\n";
