@@ -36,6 +36,8 @@ struct Definition {
     #[serde(skip)]
     required_owner: Option<String>,
     #[serde(skip)]
+    require_class: bool,
+    #[serde(skip)]
     allow_inferred_getter: bool,
     #[serde(skip)]
     sync_void: bool,
@@ -93,6 +95,7 @@ impl Definition {
         Self {
             contract_member: Some(id.clone()),
             required_owner: None,
+            require_class: false,
             allow_inferred_getter: false,
             sync_void: false,
             variadic_before_options: None,
@@ -176,10 +179,11 @@ impl Definition {
         );
         ensure!(
             member
-                || ((self.owner.is_none() || self.kind == Kind::Implementation)
+                || ((self.owner.is_none()
+                    || matches!(self.kind, Kind::Implementation | Kind::Embedding))
                     && self.is_static.is_none()
                     && self.optional.is_none()),
-            "owner requires a method, field or implementation; static and optional require a method or field"
+            "owner requires a method, field, embedding or implementation; static and optional require a method or field"
         );
         ensure!(
             self.kind != Kind::Import || self.public.is_none(),
@@ -196,8 +200,12 @@ impl Definition {
             "signature requires method or function"
         );
         ensure!(
-            !field || self.kind == Kind::Field,
-            "type, readonly and getter require field"
+            !field
+                || self.kind == Kind::Field
+                || (matches!(self.kind, Kind::Constant | Kind::Variable)
+                    && self.readonly.is_none()
+                    && self.getter.is_none()),
+            "type requires a field, constant or variable; readonly and getter require field"
         );
         ensure!(
             self.generic_parameters.is_none() || callable || self.kind == Kind::Type,
@@ -511,7 +519,8 @@ impl Contract {
         let d = &self.def;
         let m = &s.modifiers;
         let p = &s.parameters;
-        self.sync_void_error(s).is_none()
+        (!d.require_class || s.is_class)
+            && self.sync_void_error(s).is_none()
             && self.name.as_ref().is_none_or(|r| r.is_match(&s.name))
             && !self.forbid.as_ref().is_some_and(|r| r.is_match(&s.name))
             && self.returns.as_ref().is_none_or(|p| {

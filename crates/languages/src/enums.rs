@@ -72,6 +72,32 @@ impl Index {
                         if field(spec, "value").is_some() {
                             previous = field(spec, "type").map(|t| r.text(t).to_owned());
                         }
+                        // A Go const spec without an initializer repeats the preceding
+                        // expression list and its explicit type (including iota groups).
+                        let values = field(spec, "value").map(children).unwrap_or_default();
+                        for (i, id) in spec
+                            .children_by_field_name("name", &mut spec.walk())
+                            .filter(|n| n.kind() == "identifier")
+                            .enumerate()
+                        {
+                            let mut constant = r.symbol(
+                                Kind::Constant,
+                                id,
+                                r.text(id).starts_with(char::is_uppercase),
+                            );
+                            constant.field_type = previous.clone().or_else(|| {
+                                values
+                                    .get(i)
+                                    .filter(|v| {
+                                        matches!(
+                                            v.kind(),
+                                            "interpreted_string_literal" | "raw_string_literal"
+                                        )
+                                    })
+                                    .map(|_| "string".into())
+                            });
+                            r.symbols.push(constant);
+                        }
                         if let Some(list) = field(spec, "value") {
                             for v in children(list) {
                                 let conversion = field(v, "function").or_else(|| field(v, "type"));

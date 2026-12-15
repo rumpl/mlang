@@ -241,7 +241,7 @@ impl Project {
         let mut module = Module::default();
         module.references(root, r);
         for s in &r.symbols {
-            if matches!(s.kind, Kind::Type | Kind::Function) {
+            if matches!(s.kind, Kind::Type | Kind::Function | Kind::Constant) {
                 module.locals.insert(s.name.clone());
                 if s.public {
                     module

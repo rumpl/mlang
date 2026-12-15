@@ -145,6 +145,7 @@ impl Reader<'_> {
             referenced_paths: Vec::new(),
             modifiers: Default::default(),
             overload: false,
+            is_class: false,
             public,
             parameters: vec![],
             returns: None,

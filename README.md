@@ -2,6 +2,20 @@
 
 Check generated Go, Python, Rust and TypeScript SDKs against a shared TOML policy. Tree-sitter parses the code; rules run on declarations, not source lines.
 
+Install the CLI with Cargo, or build a container without installing Rust locally:
+
+```sh
+cargo install --locked --git https://github.com/rumpl/mlang.git mlang
+
+# Alternatively, from a checkout of this repository:
+docker build -t mlang .
+docker run --rm -v "$PWD:/src:ro" mlang --config mlang.toml examples/pass
+```
+
+For a reproducible install, add `--rev <commit>` to the Cargo command or build from `https://github.com/rumpl/mlang.git#<full-commit>` instead of `.`. The optional `RUNTIME` build argument selects a Bookworm-compatible runtime image for use with other tools.
+
+For local development:
+
 ```sh
 cargo run -- examples/pass
 cargo run -- examples/fail --json  # exits 1
@@ -36,9 +50,16 @@ Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contrac
 - `type Name<T> { field: T fn lookup(key: Text) -> T }` requires public declarations; arguments are ordered. `fn` may also appear at file scope. `fn f()` requires zero parameters and a synchronous void return (no result in Go, `void` in TypeScript, implicit or explicit `()` in Rust, implicit or explicit `None` in Python). Async calls use the profile's `void` convention. `-> _` leaves the result open. `fn f(*)` checks presence without constraining arguments, async modifiers or an omitted result. `field: _` requires an instance field without constraining its annotation.
 - `template Name<T> { ... }` declares a structural fragment. `...Name<Book>` expands members and type annotations, not an inheritance requirement. Imports are deduplicated; cycles, conflicting members, unknown references and wrong generic arities fail compilation when expanded. `extend Name { ... }` adds members to a declared type, for example from a profile extension.
 - `enum State { Ready = "ready" Pending = "in_progress" }` requires the serialized strings. A bare variant is its own exact wire value. Additional variants are allowed.
+- `type Size { @constant small: Size }` requires a named preset, not a serialized value. With the built-in profiles, Go requires a typed `SizeSmall` constant (including repeated `iota` declarations) and TypeScript requires `static readonly small: Size`, also inferred from `new Size(...)`. Python checks an annotated `SMALL` field.
 - `extern type Key` uses `$key` from the semantic vocabulary by default. `extern type Map<K,V>` maps to `$map<...>`. `profiles.LANGUAGE.types` overrides these names with source spellings or semantic references. `field: T?` uses `optional` for a type wrapper or `optional_fields` to verify the field marker. `fn f(p: T?)` checks parameter optionality; `...args: T` checks variadic arguments. Use `//` comments and optional commas or semicolons between members. Identifiers are ASCII; quoted literals are single-line strings without escape processing.
 
 - In a shared contract, `type Id = Text` gives a semantic name to a type without requiring a public `Id` declaration. Use `type PortNumber = Int { rust: "u16" }` for an exception or `type Labels = Map<Text, Text>` for a composed type. When there is no common representation, declare the native spellings directly: `extern type Timestamp { go: "time.Time" typescript: "Date" rust: "SystemTime" }`.
+
+- `const version: Text` checks a package-level constant's name and type, not its value. Use `names."const.version" = "SDK_VERSION"` to override only the constant's name. In Go extensions, `type Console { embed Reader }` requires the resolved type to be embedded, not a named field.
+
+### Error classifications
+
+`errors Codes { ...ErrorCode }` derives classifications from the serialized strings of an enum (`not_found` → `NotFound`). Use `errors Local { OutputLost }` for names without wire codes. Go checks exported `ErrNotFound` and `ErrOutputLost` variables of type `error`, including inferred `errors.New` and `fmt.Errorf` declarations. TypeScript and Python default to exported classes named `NotFoundError` and `OutputLostError`. Set `error_getters.Codes = "ApiError"` under `[profiles.typescript]` to require readonly boolean getters such as `ApiError.isNotFound` instead. Override individual names with `names."Local.OutputLost" = "StreamError"`. Checks cover declarations, not runtime error matching.
 
 ### Profiles and annotations
 
@@ -171,7 +192,7 @@ Each rule needs a unique `id`, a `kind` and a `message` (optional for member gro
 
 | Selector | Scope |
 | --- | --- |
-| `kind` | `type`, `enum`, `field`, `method`, `function`, `implementation` or `import` |
+| `kind` | `type`, `enum`, `constant`, `variable`, `embedding`, `field`, `method`, `function`, `implementation` or `import` |
 | `language` | `go`, `python`, `rust` or `typescript`; omit for all |
 | `path` | Glob relative to the scan root, e.g. `**/transport.py` |
 | `public` | Boolean visibility filter, except on imports |

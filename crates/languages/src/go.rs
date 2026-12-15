@@ -35,7 +35,8 @@ pub(super) fn retry_expression_calls(
 impl Reader<'_> {
     pub(super) fn go(&mut self, n: Node<'_>, owner: Option<&str>) {
         let kind = match n.kind() {
-            "import_declaration" | "import_spec_list" | "type_declaration" => {
+            "import_declaration" | "import_spec_list" | "type_declaration" | "var_declaration"
+            | "var_spec_list" => {
                 for c in children(n) {
                     self.go(c, None);
                 }
@@ -44,6 +45,27 @@ impl Reader<'_> {
             "import_spec" => {
                 if let Some(p) = field(n, "path") {
                     self.import(p);
+                }
+                return;
+            }
+            "var_spec" => {
+                let values = field(n, "value").map(children).unwrap_or_default();
+                for (i, id) in n
+                    .children_by_field_name("name", &mut n.walk())
+                    .filter(|n| n.kind() == "identifier")
+                    .enumerate()
+                {
+                    let mut s = self.symbol(
+                        Kind::Variable,
+                        id,
+                        self.text(id).starts_with(char::is_uppercase),
+                    );
+                    s.field_type = field(n, "type").map(|t| self.text(t).into()).or_else(|| {
+                        let ctor = field(*values.get(i)?, "function")?;
+                        matches!(self.text(ctor), "errors.New" | "fmt.Errorf")
+                            .then(|| "error".into())
+                    });
+                    self.symbols.push(s);
                 }
                 return;
             }
@@ -128,6 +150,16 @@ impl Reader<'_> {
             .and_then(|t| t.named_child(0))
         {
             for member in children(body) {
+                if field(member, "name").is_none()
+                    && let Some(ty) = field(member, "type")
+                {
+                    let mut embedded = self.symbol(Kind::Embedding, ty, s.public);
+                    embedded.owner = Some(s.name.clone());
+                    if token(member, "*") {
+                        embedded.name.insert(0, '*');
+                    }
+                    self.symbols.push(embedded);
+                }
                 for id in member.children_by_field_name("name", &mut member.walk()) {
                     let mut f = self.symbol(
                         Kind::Field,
@@ -141,11 +173,16 @@ impl Reader<'_> {
             }
         }
         if let Some(body) = field(n, "type").filter(|t| t.kind() == "interface_type") {
-            for method in children(body)
-                .into_iter()
-                .filter(|c| c.kind() == "method_elem")
-            {
-                self.go(method, Some(&s.name));
+            for member in children(body) {
+                match member.kind() {
+                    "method_elem" => self.go(member, Some(&s.name)),
+                    "type_elem" => {
+                        let mut embedded = self.symbol(Kind::Embedding, member, s.public);
+                        embedded.owner = Some(s.name.clone());
+                        self.symbols.push(embedded);
+                    }
+                    _ => {}
+                }
             }
         }
         self.symbols.push(s);

@@ -42,6 +42,7 @@ impl Reader<'_> {
         };
         let mut s = self.declaration(n, kind, name, !self.text(name).starts_with('_'));
         if kind == Kind::Type {
+            s.is_class = true;
             if let Some(body) = field(n, "body") {
                 for child in children(body) {
                     self.python(child, Some(&s.name));

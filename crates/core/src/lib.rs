@@ -16,6 +16,9 @@ pub enum Kind {
     Function,
     Method,
     Field,
+    Constant,
+    Variable,
+    Embedding,
     Implementation,
     Enum,
     Import,
@@ -64,6 +67,8 @@ pub struct Symbol {
     pub associated_types: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     pub overload: bool,
+    #[serde(skip)]
+    pub is_class: bool,
     pub modifiers: Modifiers,
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

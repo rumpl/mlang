@@ -207,6 +207,7 @@ impl Model {
                         .with_context(|| item.location.clone())?;
                     continue;
                 }
+                Member::Embed(ty) => *ty = ty.substitute(bindings)?,
                 Member::Field(t) => substitute_opt(t, bindings)?,
                 Member::Call { params, output, .. } => {
                     for p in params.iter_mut().flatten() {

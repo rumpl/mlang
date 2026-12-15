@@ -2,6 +2,7 @@
 mod awaitable;
 mod calls;
 mod constraints;
+mod errors;
 mod model;
 pub(crate) mod options;
 mod parser;
@@ -31,6 +32,7 @@ pub(crate) struct Profile {
     options: Map<options::Options>,
     options_strategy: options::Strategy,
     names: Map<String>,
+    error_getters: Map<String>,
     argument_names: Map<String>,
     parameter_types: Map<String>,
     borrow_before: Map<String>,
@@ -276,6 +278,7 @@ impl<'a> Compiler<'a> {
                 );
             }
         }
+        self.error_groups()?;
         self.infer_keyword_records(&expanded)?;
         for key in self.profile.options.keys() {
             ensure!(
@@ -285,9 +288,22 @@ impl<'a> Compiler<'a> {
         }
         let mut owners = BTreeSet::new();
         for d in self.model.declarations.values() {
-            let kind = match d.decl {
+            let kind = match &d.decl {
                 Decl::Type(_) => Kind::Type,
                 Decl::Enum(_) => Kind::Enum,
+                Decl::Constant(ty) => {
+                    let mut rule = self.rule(&d.name, Kind::Constant, &d.location);
+                    let name = self
+                        .profile
+                        .names
+                        .get(&format!("const.{}", d.name))
+                        .cloned()
+                        .unwrap_or_else(|| self.spelling(&d.name));
+                    rule.select = Some(exact(&name));
+                    rule.field_type = Some(self.assertion(self.ty(ty, &[], false)?)?);
+                    self.rules.push(rule);
+                    continue;
+                }
                 _ => continue,
             };
             if self.expanded_options.contains_key(&d.name)
@@ -386,8 +402,11 @@ impl<'a> Compiler<'a> {
             .get(&ty.name)
             .with_context(|| format!("unknown type {}", ty.name))?;
         ensure!(
-            !matches!(d.decl, Decl::Template(_)),
-            "{} is a template, not a type",
+            !matches!(
+                d.decl,
+                Decl::Template(_) | Decl::Errors(_) | Decl::Constant(_)
+            ),
+            "{} is not a type",
             ty.name
         );
         ensure!(
@@ -462,7 +481,48 @@ impl<'a> Compiler<'a> {
         rule.owner = rule.required_owner.as_deref().map(exact);
         match &item.member {
             Member::Spread(_) => unreachable!(),
+            Member::Embed(ty) => {
+                ensure!(self.lang == Language::Go, "embed requires a Go profile");
+                rule.kind = Kind::Embedding;
+                name = self
+                    .vocab
+                    .types
+                    .render_binding(&self.ty(ty, generics, false)?, self.lang)?;
+            }
             Member::Field(ty) => {
+                if let [tag] = item.annotations.as_slice()
+                    && tag.name == "constant"
+                {
+                    let owner = owner.context("constants require an owner")?;
+                    let ty = ty.as_ref().context("constant requires a type")?;
+                    ensure!(
+                        !ty.optional && tag.arg.is_none(),
+                        "expected @constant name: Type"
+                    );
+                    rule.field_type = Some(self.assertion(self.ty(ty, generics, false)?)?);
+                    let spelling = self.field_name(owner, &item.name, Some(ty));
+                    let target = match self.lang {
+                        Language::Go => {
+                            rule.kind = Kind::Constant;
+                            rule.owner = None;
+                            format!("{}{spelling}", self.name(owner))
+                        }
+                        Language::Typescript => {
+                            rule.kind = Kind::Field;
+                            rule.is_static = Some(true);
+                            rule.readonly = Some(true);
+                            rule.optional = Some(false);
+                            spelling
+                        }
+                        Language::Python => {
+                            rule.kind = Kind::Field;
+                            spelling.to_uppercase()
+                        }
+                        Language::Rust => anyhow::bail!("unsupported @constant in Rust"),
+                    };
+                    rule.select = Some(exact(&target));
+                    return Ok(vec![rule]);
+                }
                 let required = match item.annotations.as_slice() {
                     [] => false,
                     [tag] if tag.name == "required" && tag.arg.is_none() => true,

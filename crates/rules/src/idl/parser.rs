@@ -18,6 +18,7 @@ pub(super) struct Param {
 #[derive(Clone)]
 pub(super) enum Member {
     Spread(Ty),
+    Embed(Ty),
     Field(Option<Ty>),
     Call {
         is_async: bool,
@@ -40,6 +41,12 @@ pub(super) struct Item {
 }
 
 #[derive(Clone)]
+pub(super) enum ErrorCase {
+    Named(String),
+    Enum(String),
+}
+
+#[derive(Clone)]
 pub(super) enum Decl {
     Import(String),
     External,
@@ -48,10 +55,12 @@ pub(super) enum Decl {
         std::collections::BTreeMap<mlang_core::Language, String>,
     ),
     Enum(Vec<String>),
+    Errors(Vec<ErrorCase>),
     Type(Vec<Item>),
     Template(Vec<Item>),
     Extend(Vec<Item>),
     Function(Item),
+    Constant(Ty),
 }
 
 #[derive(Clone)]
@@ -212,6 +221,13 @@ impl Parser<'_> {
             self.expect_name_and_call(is_async)?
         } else if is_async {
             bail!("expected fn after async");
+        } else if self.take("embed") {
+            let ty = self.ty(0)?;
+            ensure!(
+                annotations.is_empty() && !ty.optional,
+                "expected embed Type"
+            );
+            (ty.name.clone(), Member::Embed(ty))
         } else if self.take("...") {
             ensure!(
                 annotations.is_empty(),
@@ -324,9 +340,31 @@ impl Parser<'_> {
             let decl = match kind.as_str() {
                 "extern" if self.rest.starts_with('{') => self.binding(&params, None)?,
                 "extern" => Decl::External,
+                "const" => {
+                    ensure!(params.is_empty(), "generic constant");
+                    self.expect(":")?;
+                    let ty = self.ty(0)?;
+                    ensure!(!ty.optional, "optional constant");
+                    Decl::Constant(ty)
+                }
                 "type" if self.take("=") => {
                     let target = self.ty(0)?;
                     self.binding(&params, Some(target))?
+                }
+                "errors" => {
+                    ensure!(params.is_empty(), "generic error group");
+                    self.expect("{")?;
+                    let mut cases = vec![];
+                    while !self.take("}") {
+                        cases.push(if self.take("...") {
+                            ErrorCase::Enum(self.word()?)
+                        } else {
+                            ErrorCase::Named(self.word()?)
+                        });
+                        self.separator();
+                    }
+                    ensure!(!cases.is_empty(), "empty error group");
+                    Decl::Errors(cases)
                 }
                 "enum" => {
                     ensure!(params.is_empty(), "generic enum");

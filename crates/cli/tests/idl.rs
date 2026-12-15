@@ -1164,6 +1164,120 @@ names.init='__init__'
 }
 
 #[test]
+fn error_groups_match_exported_sentinels_getters_and_classes() {
+    let f = Fixture::new(
+        r#"
+        enum Code { Missing = "not_found" }
+        errors Codes { ...Code }
+        errors Reasons { InUse }
+        errors Local { NoPTY OutputLost }
+    "#,
+        r#"
+        extends=['builtin:go','builtin:typescript']
+        [profiles.typescript]
+        error_getters.Codes='BaseError'
+        error_getters.Reasons='ApiError'
+        names.'Local.OutputLost'='StreamError'
+    "#,
+    );
+    let p = load(&f.path()).unwrap();
+    let go = "package api\ntype Code string\nconst Missing Code = \"not_found\"\nvar ErrNoPTY = errors.New(\"no pty\")\nvar (\n ErrNotFound error\n ErrInUse = errors.New(\"busy\")\n ErrOutputLost error\n)\n";
+    let ts = "export type Code = 'not_found'; export class BaseError extends Error { get isNotFound(): boolean {return true} } export class ApiError extends BaseError { get isInUse(): boolean {return false} } export class NoPtyError extends Error {} export class StreamError extends Error {}";
+    let lint = |g: &str, t: &str| {
+        p.linter.lint(&[
+            parse("api.go".into(), Language::Go, g).unwrap(),
+            parse("index.ts".into(), Language::Typescript, t).unwrap(),
+        ])
+    };
+    let hits = lint(go, ts);
+    assert!(hits.is_empty(), "{hits:?}");
+    for bad in [
+        go.replace("ErrNoPTY", "ErrNoPty"),
+        go.replace("ErrNotFound error", "ErrNotFound string"),
+        go.replace("ErrInUse", "errInUse"),
+    ] {
+        assert_eq!(lint(&bad, ts).len(), 1, "{bad}");
+    }
+    for bad in [
+        ts.replace("get isNotFound", "isNotFound"),
+        ts.replace("isInUse(): boolean", "isInUse(): string"),
+        ts.replace("class StreamError", "interface StreamError"),
+        ts.replace("export class NoPtyError", "class NoPtyError"),
+    ] {
+        assert_eq!(lint(go, &bad).len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn package_constants_and_go_embeddings_require_the_declared_shape() {
+    let f = Fixture::new(
+        "extern type Text const version: Text type Record { version: Text }",
+        "extends=['builtin:go','builtin:typescript']\n[profiles.go]\nextensions=['go.mlang']\n[profiles.typescript.names]\n'const.version'='SDK_VERSION'",
+    );
+    fs::write(f.0.join("model/go.mlang"),"extern type Reader { go: \"io.Reader\" } type Console { embed Reader } type Exit { embed Record }").unwrap();
+    let policy = load(&f.path()).unwrap();
+    let go = "package sdk\nconst Version = \"1\"\ntype Record struct { Version string }\ntype Console interface { io.Reader }\ntype Exit struct { Record }\n";
+    let ts = "export const SDK_VERSION = '2'; export interface Record { version: string }";
+    let lint = |g: &str, t: &str| {
+        policy.linter.lint(&[
+            parse("api.go".into(), Language::Go, g).unwrap(),
+            parse("index.ts".into(), Language::Typescript, t).unwrap(),
+        ])
+    };
+    let hits = lint(go, ts);
+    assert!(hits.is_empty(), "{hits:?}");
+    for bad in [
+        go.replace("const Version", "var Version"),
+        go.replace("io.Reader", "io.Writer"),
+        go.replace("{ Record }", "{ Record Record }"),
+        go.replace("{ Record }", "{ *Record }"),
+    ] {
+        assert_eq!(lint(&bad, ts).len(), 1, "{bad}");
+    }
+    for bad in [
+        ts.replace("const", "let"),
+        ts.replace("'2'", "42"),
+        ts.replace("SDK_VERSION", "VERSION"),
+    ] {
+        assert_eq!(lint(go, &bad).len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn constants_check_names_and_types_not_numeric_values() {
+    let f = Fixture::new(
+        "type Size { @constant small: Size @constant XL: Size }",
+        "extends=['builtin:go','builtin:typescript']",
+    );
+    let p = load(&f.path()).unwrap();
+    let go = "package api\ntype Size int\nconst (\n SizeSmall Size = iota + 1\n SizeXL\n)\n";
+    let ts = "export class Size { static readonly small = new Size(); static readonly xl: Size = new Size(); }";
+    let lint = |g: &str, t: &str| {
+        p.linter.lint(&[
+            parse("api.go".into(), Language::Go, g).unwrap(),
+            parse("index.ts".into(), Language::Typescript, t).unwrap(),
+        ])
+    };
+    let hits = lint(go, ts);
+    assert!(hits.is_empty(), "{hits:?}");
+    for bad in [
+        go.replace("SizeXL", "SizeXl"),
+        go.replace("SizeXL", "SizeXL int = 2"),
+        go.replace(" SizeXL\n", "\n"),
+    ] {
+        assert_eq!(lint(&bad, ts).len(), 1, "{bad}");
+    }
+    for bad in [
+        ts.replace("readonly small", "small"),
+        ts.replace("static readonly xl", "readonly xl"),
+        ts.replace("xl: Size", "xl: number"),
+        ts.replacen("new Size()", "new Other()", 1),
+    ] {
+        assert_eq!(lint(go, &bad).len(), 1, "{bad}");
+    }
+}
+
+#[test]
 fn builtin_go_infers_functional_options_and_native_extension_types() {
     let fixture = Fixture::new(
         "extern type Text @options type LoginOptions { clientId: Text? } fn login(options: LoginOptions?)",

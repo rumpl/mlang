@@ -53,6 +53,19 @@ impl Reader<'_> {
                             });
                         }
                         self.symbols.push(s);
+                    } else if token(n, "const")
+                        && let Some(name) =
+                            field(item, "name").filter(|name| name.kind() == "identifier")
+                    {
+                        let mut constant = self.symbol(Kind::Constant, name, exported);
+                        constant.field_type = field(item, "type")
+                            .map(|t| self.text(t).trim_start_matches(':').trim().into())
+                            .or_else(|| {
+                                field(item, "value")
+                                    .filter(|v| v.kind() == "string")
+                                    .map(|_| "string".into())
+                            });
+                        self.symbols.push(constant);
                     }
                 }
                 return;
@@ -63,6 +76,7 @@ impl Reader<'_> {
             return;
         };
         let mut s = self.declaration(n, kind, name, exported);
+        s.is_class = matches!(n.kind(), "class_declaration" | "abstract_class_declaration");
         if kind == Kind::Function {
             self.signature(n, &mut s);
         } else if let Some(body) =
@@ -134,7 +148,15 @@ impl Reader<'_> {
         } else {
             member.field_type = field(m, "type")
                 .or_else(|| field(m, "return_type"))
-                .map(|t| self.text(t).trim_start_matches(':').trim().into());
+                .map(|t| self.text(t).trim_start_matches(':').trim().into())
+                .or_else(|| {
+                    let value = field(m, "value")?;
+                    if value.kind() != "new_expression" || field(value, "type_arguments").is_some()
+                    {
+                        return None;
+                    }
+                    field(value, "constructor").map(|class| self.text(class).to_owned())
+                });
         }
         self.symbols.push(member);
     }
