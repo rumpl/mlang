@@ -30,6 +30,12 @@ parameters = ["K", "V"]
 rust = "BTreeMap<{K}, {V}>"
 
 [types]
+reader = { rust = "impl Read" }
+writer = { rust = "impl Write" }
+write_closer = { rust = "impl Write" }
+timestamp = { rust = "SystemTime" }
+int64 = { rust = "i64" }
+uint64 = { rust = "u64" }
 unit = { rust = "()" }
 text = { rust = "String" }
 duration = { rust = "Duration" }

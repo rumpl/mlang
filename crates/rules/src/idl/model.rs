@@ -17,6 +17,22 @@ pub(crate) struct Model {
 }
 
 impl Model {
+    // Look up the prelude only after local declarations, including extensions.
+    // Its entries are types, never required SDK declarations.
+    pub(super) fn type_declaration(&self, name: &str) -> Result<&Declaration> {
+        use std::sync::LazyLock;
+        static PRELUDE: LazyLock<BTreeMap<String, Declaration>> = LazyLock::new(|| {
+            parser::parse(Path::new("prelude.mlang"), include_str!("prelude.mlang"))
+                .expect("valid built-in type declarations")
+                .into_iter()
+                .map(|d| (d.name.clone(), d))
+                .collect()
+        });
+        self.declarations
+            .get(name)
+            .or_else(|| PRELUDE.get(name))
+            .with_context(|| format!("unknown type {name}"))
+    }
     pub(crate) fn load(
         paths: &[PathBuf],
         aliases: &mut BTreeMap<String, crate::expression::Alias>,
@@ -49,10 +65,7 @@ impl Model {
     }
     fn alias_target(&self, ty: &Ty) -> Result<String> {
         use heck::ToSnakeCase;
-        let d = self
-            .declarations
-            .get(&ty.name)
-            .with_context(|| format!("unknown type {}", ty.name))?;
+        let d = self.type_declaration(&ty.name)?;
         ensure!(
             !ty.optional && d.params.len() == ty.args.len(),
             "invalid alias target {}",

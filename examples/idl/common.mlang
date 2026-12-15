@@ -1,4 +1,3 @@
-extern type Text
 extern type Key
 
 template Lookup<T> {

@@ -52,6 +52,12 @@ parameters = ["K", "V"]
 typescript = "Record<{K}, {V}>"
 
 [types]
+reader = { typescript = "Readable" }
+writer = { typescript = "Writable" }
+write_closer = { typescript = "Writable" }
+timestamp = { typescript = "Date" }
+int64 = { typescript = "number" }
+uint64 = { typescript = "bigint" }
 unit = { typescript = "void" }
 text = { typescript = "string" }
 duration = { typescript = "number" }

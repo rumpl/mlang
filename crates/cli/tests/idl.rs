@@ -1376,6 +1376,53 @@ fn shared_bindings_use_builtin_types_and_language_overrides() {
 }
 
 #[test]
+fn standard_types_work_in_aliases_fields_and_calls_without_imports() {
+    let fixture = Fixture::new(
+        "type Labels = Map<Text, Text> type Pipe { labels: Labels fn input() -> WriteCloser fn output() -> Reader fn copy(dest: Writer) -> Result<Int64> }",
+        "extends=['builtin:go','builtin:typescript']",
+    );
+    let policy = load(&fixture.path()).unwrap();
+    let go = "package api\ntype Pipe struct { Labels map[string]string }\nfunc (p Pipe) Input() io.WriteCloser {panic(0)}\nfunc (p Pipe) Output() io.Reader {panic(0)}\nfunc (p Pipe) Copy(dest io.Writer) (int64, error) {panic(0)}\n";
+    let ts = "export interface Pipe { labels: Record<string, string>; input(): Writable; output(): Readable; copy(dest: Writable): number }";
+    let lint = |g: &str, t: &str| {
+        policy.linter.lint(&[
+            parse("api.go".into(), Language::Go, g).unwrap(),
+            parse("index.ts".into(), Language::Typescript, t).unwrap(),
+        ])
+    };
+    let hits = lint(go, ts);
+    assert!(hits.is_empty(), "{hits:?}");
+    assert_eq!(
+        lint(&go.replace("io.WriteCloser", "io.Writer"), ts).len(),
+        1
+    );
+    assert_eq!(lint(go, &ts.replace("Readable", "Writable")).len(), 1);
+}
+
+#[test]
+fn standard_types_validate_arity_and_yield_to_local_declarations() {
+    for bad in ["List", "Map<Text>", "Reader<Text>", "Typo"] {
+        let f = Fixture::new(
+            &format!("type Record {{ value: {bad} }}"),
+            "extends=['builtin:go']",
+        );
+        assert!(load(&f.path()).is_err(), "{bad}");
+    }
+    let f = Fixture::new(
+        "type Reader {} fn open() -> Reader",
+        "extends=['builtin:go']",
+    );
+    let p = load(&f.path()).unwrap();
+    let src = parse(
+        "api.go".into(),
+        Language::Go,
+        "package api\ntype Reader struct{}\nfunc Open() Reader {panic(0)}\n",
+    )
+    .unwrap();
+    assert!(p.linter.lint(&[src]).is_empty());
+}
+
+#[test]
 fn invalid_bindings_fail_even_if_unused() {
     for contract in [
         "type Key = Missing",

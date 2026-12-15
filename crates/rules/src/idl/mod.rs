@@ -396,11 +396,7 @@ impl<'a> Compiler<'a> {
             );
             return Ok(ty.name.clone());
         }
-        let d = self
-            .model
-            .declarations
-            .get(&ty.name)
-            .with_context(|| format!("unknown type {}", ty.name))?;
+        let d = self.model.type_declaration(&ty.name)?;
         ensure!(
             !matches!(
                 d.decl,
@@ -419,6 +415,16 @@ impl<'a> Compiler<'a> {
             && let Decl::Binding(_, mappings) = &d.decl
         {
             return Ok(mappings[&self.lang].clone());
+        }
+        if !self.model.declarations.contains_key(&ty.name) {
+            ensure!(
+                self.profile.types.contains_key(&ty.name)
+                    || self.profile.native_types.contains(&ty.name)
+                    || self.vocab.types.contains(&ty.name.to_snake_case()),
+                "no {:?} mapping for standard type {}",
+                self.lang,
+                ty.name
+            );
         }
         let base = if matches!(d.decl, Decl::External | Decl::Binding(..))
             && !self.profile.native_types.contains(&ty.name)

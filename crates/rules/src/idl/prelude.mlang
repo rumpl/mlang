@@ -1,0 +1,19 @@
+// Logical types available without an import. Profiles supply native spellings.
+extern type Text
+extern type Bool
+extern type Int
+extern type Int64
+extern type Uint64
+extern type Bytes
+extern type Unit
+extern type Duration
+extern type Timestamp
+extern type Reader
+extern type Writer
+extern type WriteCloser
+extern type List<T>
+extern type Map<K, V>
+extern type Optional<T>
+extern type Nullable<T>
+extern type Ref<T>
+extern type Stream<T>

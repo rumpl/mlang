@@ -35,11 +35,9 @@ cargo run -- --config examples/idl/mlang.toml examples/idl
 
 ```text
 extern type Key
-extern type Text
 
 type Book { title: Text }
 template Lookup<T> { @cancellable async fn get(id: Key) -> Result<T> }
-extern type Ref<T>
 type Catalog { ...Lookup<Ref<Book>> }
 ```
 
@@ -51,9 +49,9 @@ Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contrac
 - `template Name<T> { ... }` declares a structural fragment. `...Name<Book>` expands members and type annotations, not an inheritance requirement. Imports are deduplicated; cycles, conflicting members, unknown references and wrong generic arities fail compilation when expanded. `extend Name { ... }` adds members to a declared type, for example from a profile extension.
 - `enum State { Ready = "ready" Pending = "in_progress" }` requires the serialized strings. A bare variant is its own exact wire value. Additional variants are allowed.
 - `type Size { @constant small: Size }` requires a named preset, not a serialized value. With the built-in profiles, Go requires a typed `SizeSmall` constant (including repeated `iota` declarations) and TypeScript requires `static readonly small: Size`, also inferred from `new Size(...)`. Python checks an annotated `SMALL` field.
-- `extern type Key` uses `$key` from the semantic vocabulary by default. `extern type Map<K,V>` maps to `$map<...>`. `profiles.LANGUAGE.types` overrides these names with source spellings or semantic references. `field: T?` uses `optional` for a type wrapper or `optional_fields` to verify the field marker. `fn f(p: T?)` checks parameter optionality; `...args: T` checks variadic arguments. Use `//` comments and optional commas or semicolons between members. Identifiers are ASCII; quoted literals are single-line strings without escape processing.
+- `extern type Key` uses `$key` from the semantic vocabulary by default. A custom `extern type Pair<A,B>` maps to `$pair<...>`. `profiles.LANGUAGE.types` overrides these names with source spellings or semantic references. `field: T?` uses `optional` for a type wrapper or `optional_fields` to verify the field marker. `fn f(p: T?)` checks parameter optionality; `...args: T` checks variadic arguments. Use `//` comments and optional commas or semicolons between members. Identifiers are ASCII; quoted literals are single-line strings without escape processing.
 
-- In a shared contract, `type Id = Text` gives a semantic name to a type without requiring a public `Id` declaration. Use `type PortNumber = Int { rust: "u16" }` for an exception or `type Labels = Map<Text, Text>` for a composed type. When there is no common representation, declare the native spellings directly: `extern type Timestamp { go: "time.Time" typescript: "Date" rust: "SystemTime" }`.
+- In a shared contract, `type Id = Text` gives a semantic name to a type without requiring a public `Id` declaration. Use `type PortNumber = Int { rust: "u16" }` for an exception or `type Labels = Map<Text, Text>` for a composed type. When there is no common representation, declare the native spellings directly: `extern type Transport { go: "*http.Client" typescript: "typeof fetch" }`.
 
 - `const version: Text` checks a package-level constant's name and type, not its value. Use `names."const.version" = "SDK_VERSION"` to override only the constant's name. In Go extensions, `type Console { embed Reader }` requires the resolved type to be embedded, not a named field.
 
@@ -63,7 +61,13 @@ Use `contracts = ["api.mlang"]` at the top of a TOML policy. `extends`, `contrac
 
 ### Profiles and annotations
 
-`extends = ["builtin:go", "builtin:typescript", "builtin:rust"]` loads the selected language defaults before project settings. They map `Text`, `Bool`, `Int`, `Bytes`, `Unit`, `Duration`, `List`, `Map`, `Optional`, `Nullable`, `Stream` and fallible returns. Declare the external types you use in the contract, e.g. `extern type List<T>`. See the [Go](crates/rules/src/go.toml) and [Rust](crates/rules/src/rust.toml) profiles for exact spellings.
+`extends = ["builtin:go", "builtin:typescript", "builtin:rust"]` loads the selected language defaults before project settings. The [standard types](crates/rules/src/idl/prelude.mlang) need no imports or `extern` declarations. They work in signatures, fields, aliases and extensions. A local declaration takes precedence. Custom profiles must supply the mappings they use.
+
+- Scalars: `Text`, `Bool`, `Int`, `Int64`, `Uint64`, `Bytes`, `Unit`, `Duration`, `Timestamp`.
+- Containers: `List<T>`, `Map<K, V>`, `Optional<T>`, `Nullable<T>`, `Ref<T>`, `Stream<T>`.
+- I/O: `Reader`, `Writer`, `WriteCloser`. Go distinguishes `io.Writer` from `io.WriteCloser`; both map to `Writable` in TypeScript.
+
+See the [Go](crates/rules/src/go.toml), [TypeScript](crates/rules/src/typescript.toml) and [Rust](crates/rules/src/rust.toml) profiles for exact spellings.
 
 `extends = ["builtin:typescript"]` opts into the [bundled TypeScript SDK profile](crates/rules/src/typescript.toml). It provides camelCase names, promises, cancellation via optional request options, readonly lists, millisecond suffixes, and standard Symbol hooks. Override only the differences under `[profiles.typescript]`. Explicit settings take precedence, including `false` and empty arrays. Named entries such as `names`, `annotations` and `option_fields` merge by key. Profiles without a built-in base retain their replacement semantics.
 
@@ -119,7 +123,7 @@ For cancellation use `option_fields.signal = { type = "AbortSignal", optional = 
 
 Use `[profiles.typescript.fields.cancellation]` with `owners = 'RequestOptions$'`, `name = 'signal'`, `type = 'AbortSignal'` and `optional = true` to require an optional instance field on each matching public type. `validate_on = 'Options$'` additionally checks its shape on other matching types that expose it.
 
-Declare `extern type Ref<T>` and use `Ref<Book>` only where a handle is expected. For example, `List<Ref<Book>>` maps to `[]*Book` in Go, `readonly Book[]` in TypeScript and `Vec<Book>` in Rust. `Ref` does not imply a Rust borrow or change other uses of `Book`.
+Use `Ref<Book>` only where a handle is expected. For example, `List<Ref<Book>>` maps to `[]*Book` in Go, `readonly Book[]` in TypeScript and `Vec<Book>` in Rust. `Ref` does not imply a Rust borrow or change other uses of `Book`.
 
 `@cancellable` enables cancellation inputs. `@accessor` keeps a value read as a method unless the profile maps it to a property. Other annotations are policy-defined. `@paged async fn list() -> Book` can require both a stream and a page operation without hardcoding either in the grammar:
 
@@ -137,7 +141,6 @@ derive = {name="{name}_page", options="$page_options", returns="$result<$page<{T
 Declare the settings once, separate from their calling convention:
 
 ```text
-extern type Text
 @options type PublishOptions {
     displayName: Text?
 }

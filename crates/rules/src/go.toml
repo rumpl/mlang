@@ -30,6 +30,12 @@ parameters = ["K", "V"]
 go = "map[{K}]{V}"
 
 [types]
+reader = { go = "io.Reader" }
+writer = { go = "io.Writer" }
+write_closer = { go = "io.WriteCloser" }
+timestamp = { go = "time.Time" }
+int64 = { go = "int64" }
+uint64 = { go = "uint64" }
 unit = { go = "struct{}" }
 text = { go = "string" }
 duration = { go = "time.Duration" }
