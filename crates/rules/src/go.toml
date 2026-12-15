@@ -46,6 +46,7 @@ void_result = { go = "error" }
 
 [profiles.go]
 options_strategy = "functional"
+argument_names.options = "opts"
 before = [{ name = "ctx", type = "context.Context" }]
 result = "$result<{T}>"
 void = "$void_result"

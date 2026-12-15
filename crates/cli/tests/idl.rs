@@ -1071,7 +1071,7 @@ python='int'
         p.linter
             .lint(&[parse("api.py".into(), Language::Python, s).unwrap()])
     };
-    let go = "package api\ntype ListOptions struct { DisplayName string; Limit int }\ntype Store interface { List(ctx context.Context, options ListOptions); ListPage(ctx context.Context, options ListOptions, pageCursor string) }\n";
+    let go = "package api\ntype ListOptions struct { DisplayName string; Limit int }\ntype Store interface { List(ctx context.Context, opts ListOptions); ListPage(ctx context.Context, opts ListOptions, pageCursor string) }\n";
     let ts = "export interface ListOptions { displayName?: string; limit?: number; signal?: AbortSignal } export interface Store { list(options?: ListOptions): void; listPage(options?: ListOptions, pageCursor?: string): void }";
     let hits = p.linter.lint(&[
         parse("api.py".into(), Language::Python, py).unwrap(),
@@ -1281,7 +1281,7 @@ fn constants_check_names_and_types_not_numeric_values() {
 #[test]
 fn builtin_go_infers_functional_options_and_native_extension_types() {
     let fixture = Fixture::new(
-        "extern type Text @options type LoginOptions { clientId: Text? } fn login(opts: LoginOptions?)",
+        "extern type Text @options type LoginOptions { clientId: Text? } fn login(options: LoginOptions?)",
         "extends=['builtin:go']\n[profiles.go]\nextensions=['go.mlang']",
     );
     let extension = fixture.0.join("model/go.mlang");
@@ -1319,8 +1319,7 @@ fn builtin_go_prepends_context_only_to_cancellable_calls() {
         "extends=['builtin:go']",
     );
     let policy = load(&fixture.path()).unwrap();
-    let src =
-        "package api\nfunc List(ctx context.Context, options ListOptions) {}\nfunc Close() {}\n";
+    let src = "package api\nfunc List(ctx context.Context, opts ListOptions) {}\nfunc Close() {}\n";
     let lint = |s: &str| {
         policy
             .linter
@@ -1331,7 +1330,7 @@ fn builtin_go_prepends_context_only_to_cancellable_calls() {
     for (from, to) in [
         ("ctx context.Context, ", ""),
         ("ctx context.Context", "ctx string"),
-        ("options ListOptions", "opts ListOptions"),
+        ("opts ListOptions", "options ListOptions"),
         ("Close()", "Close(ctx context.Context)"),
     ] {
         assert_eq!(lint(&src.replace(from, to)).len(), 1);

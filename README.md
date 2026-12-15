@@ -155,7 +155,7 @@ strategy = "builder"
 owners = ["PublishRequest", "BeginPublishRequest"]
 ```
 
-`builtin:go` infers `...PublishOption` and `WithPublishDisplayName(string) PublishOption` from `PublishOptions`. Override `prefix`, `returns`, or `argument` under `[profiles.go.options.PublishOptions]` only when they differ. Go preserves explicit capitals and uses common initialisms (`clientId` → `ClientID`). A Go extension can declare native spellings locally, e.g. `extern type Transport { go: "*http.Client" }`.
+`builtin:go` translates the parameter name `options` to `opts` for both ordinary and functional options. It infers `...PublishOption` and `WithPublishDisplayName(string) PublishOption` from `PublishOptions`. Override `prefix`, `returns`, or `argument` under `[profiles.go.options.PublishOptions]` only when they differ. Go preserves explicit capitals and uses common initialisms (`clientId` → `ClientID`). A Go extension can declare native spellings locally, e.g. `extern type Transport { go: "*http.Client" }`.
 
 Rust takes no options parameter and checks `display_name` returning `Self` on **every** listed builder. TypeScript defaults to an object with `displayName?: string`, checked through inheritance. The final argument's `?` is separate from each field's `?`. An explicit options argument replaces fallback options but still receives `option_fields` checks. Functional and builder strategies support optional settings; put required inputs in ordinary parameters.
 
