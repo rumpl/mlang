@@ -567,7 +567,7 @@ options.Config={strategy='builder',owners=['Start','BeginStart']}
     for (lang, src, wrong, count) in [
         (
             Language::Go,
-            "package test\ntype Client interface { Start(ctx context.Context, opts ...Option) }\nfunc WithDisplayName(s string) Option {panic(0)}\n",
+            "package test\ntype Client interface { Start(ctx context.Context, options ...Option) }\nfunc WithDisplayName(s string) Option {panic(0)}\n",
             "WithDisplayName",
             1,
         ),
@@ -1281,7 +1281,7 @@ fn constants_check_names_and_types_not_numeric_values() {
 #[test]
 fn builtin_go_infers_functional_options_and_native_extension_types() {
     let fixture = Fixture::new(
-        "extern type Text @options type LoginOptions { clientId: Text? } fn login(options: LoginOptions?)",
+        "extern type Text @options type LoginOptions { clientId: Text? } fn login(opts: LoginOptions?)",
         "extends=['builtin:go']\n[profiles.go]\nextensions=['go.mlang']",
     );
     let extension = fixture.0.join("model/go.mlang");
@@ -1300,6 +1300,7 @@ fn builtin_go_infers_functional_options_and_native_extension_types() {
     let hits = lint(code);
     assert!(hits.is_empty(), "{hits:?}");
     for (from, to) in [
+        ("opts ...LoginOption", "options ...LoginOption"),
         ("WithLoginClientID", "WithLoginClientId"),
         ("...LoginOption", "...OtherOption"),
         (") LoginOption", ") OtherOption"),

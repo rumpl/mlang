@@ -360,6 +360,7 @@ impl Compiler<'_> {
     pub(super) fn options_argument(
         &mut self,
         param: &Param,
+        parameter_name: Option<String>,
         contextual: bool,
     ) -> Result<Vec<Argument>> {
         let Ty {
@@ -383,18 +384,13 @@ impl Compiler<'_> {
                 if contextual {
                     self.option_owners.insert(owner.clone());
                 }
-                Some(Argument::argument(
-                    (param.name != "_").then(|| self.vocab.spelling(self.lang, &param.name)),
-                    owner,
-                    *optional,
-                    false,
-                ))
+                Some(Argument::argument(parameter_name, owner, *optional, false))
             }
             Strategy::Positional | Strategy::Keywords => {
                 return Ok(self.expanded_options[name].clone());
             }
             Strategy::Functional => Some(Argument::argument(
-                None,
+                parameter_name,
                 config
                     .argument
                     .as_ref()

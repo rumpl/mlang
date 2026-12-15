@@ -115,15 +115,21 @@ impl<'a> Compiler<'a> {
         }
         let mut args = Vec::new();
         for (index, p) in params.iter().enumerate() {
+            // Go parameter names are local, not exported PascalCase members.
+            let name = (p.name != "_").then(|| {
+                self.profile
+                    .argument_names
+                    .get(&p.name)
+                    .cloned()
+                    .unwrap_or_else(|| match self.lang {
+                        mlang_core::Language::Go => p.name.clone(),
+                        _ => self.vocab.spelling(self.lang, &p.name),
+                    })
+            });
             if self.is_options_argument(p) {
-                args.extend(self.options_argument(p, style.cancellable)?);
+                args.extend(self.options_argument(p, name, style.cancellable)?);
                 continue;
             }
-            // Go parameter names are local, not exported PascalCase members.
-            let name = (p.name != "_").then(|| match self.lang {
-                mlang_core::Language::Go => p.name.clone(),
-                _ => self.vocab.spelling(self.lang, &p.name),
-            });
             let mut ty = self.ty(&p.ty, generics, false)?;
             if let Some(pattern) = self.profile.parameter_types.get(&p.ty.name) {
                 ty = wrap(pattern, &ty);
@@ -136,7 +142,6 @@ impl<'a> Compiler<'a> {
             if let Some(pattern) = style.argument_types.get(&p.name) {
                 ty = wrap(pattern, &ty);
             }
-            let name = self.profile.argument_names.get(&p.name).cloned().or(name);
             let array = style
                 .rest_array
                 .as_ref()
