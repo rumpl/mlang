@@ -844,11 +844,11 @@ fn promise_and_result_wrappers_compose_without_cancellation() {
 #[test]
 fn inferred_options_before_cursor_do_not_duplicate_cancellation() {
     let fixture = Fixture::new(
-        "extern type Text type QueryOptions {} type Store { @cancellable async fn listPage(options: QueryOptions?, cursor: Text?) -> Result<Text> }",
+        "extern type Text type QueryOptions {} type Store { @cancellable async fn listPage(opts: QueryOptions?, cursor: Text?) -> Result<Text> }",
         "extends=['builtin:typescript']\n[types.text]\ntypescript='string'",
     );
     let policy = load(&fixture.path()).unwrap();
-    let src = "export interface QueryOptions { signal?: AbortSignal } export interface Store { listPage(options?: QueryOptions, cursor?: string): Promise<string> }";
+    let src = "export interface QueryOptions { signal?: AbortSignal } export interface Store { listPage(opts?: QueryOptions, cursor?: string): Promise<string> }";
     let lint = |s: &str| {
         policy
             .linter
@@ -858,6 +858,7 @@ fn inferred_options_before_cursor_do_not_duplicate_cancellation() {
     assert!(hits.is_empty(), "{hits:?}");
     for (from, to) in [
         ("signal?: AbortSignal", ""),
+        ("opts?: QueryOptions", "options?: QueryOptions"),
         ("cursor?: string", "cursor?: string, extra?: RequestOptions"),
         ("cursor?: string", "cursor: string"),
     ] {

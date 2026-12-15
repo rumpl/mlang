@@ -73,7 +73,7 @@ impl Options {
 
 impl Param {
     pub(super) fn is_options_record(&self) -> bool {
-        self.name == "options" && self.ty.name.ends_with("Options")
+        matches!(self.name.as_str(), "options" | "opts") && self.ty.name.ends_with("Options")
     }
 }
 

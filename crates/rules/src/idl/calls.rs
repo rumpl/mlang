@@ -256,12 +256,12 @@ impl<'a> Compiler<'a> {
             && style.options.is_none()
             && style.options_parameter.is_none()
             && !style.no_fallback
-            && params
+            && let Some(param) = params
                 .iter()
                 .flatten()
-                .any(|p| p.is_options_record() && !self.is_options_argument(p))
+                .find(|p| p.is_options_record() && !self.is_options_argument(p))
         {
-            style.options_parameter = Some("options".into());
+            style.options_parameter = Some(param.name.clone());
         }
         if let Some(key) = &style.options_parameter {
             ensure!(
